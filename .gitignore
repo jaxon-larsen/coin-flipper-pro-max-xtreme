@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Environments
+.env
+venv/
+env/
+
+# Database
+instance/
+*.db
+
+# OS files
+.DS_Store
