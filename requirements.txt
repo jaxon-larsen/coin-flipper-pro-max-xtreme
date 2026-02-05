@@ -1,2 +1,13 @@
-flask
-flask-sqlalchemy
+# Web Framework & Server
+fastapi
+uvicorn
+
+# Database Toolkit (ORM)
+sqlalchemy
+
+# Session Management & Security
+itsdangerous
+python-multipart
+
+# Optional but Recommended for CS Students
+pydantic
