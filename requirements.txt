@@ -9,5 +9,5 @@ sqlalchemy
 itsdangerous
 python-multipart
 
-# Optional but Recommended for CS Students
+# Optional but Recommended
 pydantic
