@@ -1,26 +1,15 @@
-import { useState } from "react";
-import "./App.css";
+import { BrowserRouter as Router, Routes, Route } from "react-router-dom";
+import CoinFlipper from "./pages/CoinFlipper";
+import Login from "./pages/Login";
 
 function App() {
-  const [result, setResult] = useState("");
-
-  const flipCoin = () => {
-    const flip = Math.random() < 0.5 ? "Heads" : "Tails";
-    setResult(flip);
-  };
-
   return (
-    <>
-      <img
-        src="src/assets/cfpmx_logo.png"
-        alt="Coin Flipper Pro Max XTreme Logo"
-        style={{ width: "1000px", height: "200px" }}
-      />
-      <div className="card">
-        <button onClick={flipCoin}>Flip coin</button>
-        <p>{result}</p>
-      </div>
-    </>
+    <Router>
+      <Routes>
+        <Route path="/" element={<CoinFlipper />} />
+        <Route path="/login" element={<Login />} />
+      </Routes>
+    </Router>
   );
 }
 
