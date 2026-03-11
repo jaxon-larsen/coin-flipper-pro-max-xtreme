@@ -38,6 +38,7 @@ def create_user(username,password,email):
     finally:
         conn.close()
 
+#gets user info
 def get_user(username):
     conn = get_conn()
     cursor = conn.cursor()
@@ -51,6 +52,7 @@ def get_user(username):
     return dict(user) if user else None
 
 # password hash insert here later
+# I have it returning user info rn to confirm login but will probably chnage later
 def login_user(username,password):
     conn = get_conn()
     cursor = conn.cursor()
@@ -62,6 +64,7 @@ def login_user(username,password):
     conn.close()
     return dict(user) if user else None
 
+# gets user stats with username
 def get_user_stats(username):
     conn = get_conn()
     cursor = conn.cursor()
@@ -74,27 +77,3 @@ def get_user_stats(username):
     return dict(stats) if stats else None
 
 
-def update_flips(username):
-    conn = get_conn()
-    cursor = conn.cursor()
-    cursor.execute(
-        "SELECT User_stats.flips Users.user_id FROM users_stats JOIN Users ON User_stats.user_id = Users.user_id WHERE username = ?",
-    (username,))
-
-    results = cursor.fetchone()
-    if results:
-        user_id = results['user_id']
-        current_flips = results['flips']
-
-        cursor.execute(
-            "UPDATE users_stats SET flips = ? WHERE user_id = ?",
-            (current_flips +1, user_id)
-                   )
-        conn.commit()
-
-    conn.close()
-
-
-def add_coins(username):
-    conn = get_conn()
-    cursor = conn.cursor()

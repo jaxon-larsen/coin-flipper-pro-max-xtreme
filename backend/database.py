@@ -2,10 +2,11 @@ import sqlite3
 
 DB_name = 'coin_flip_db.db'
 
+# import and call this if you want to connect to the database
 def get_conn():
     conn = sqlite3.connect(DB_name)
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")# makes sure foreign keys work
+    conn.row_factory = sqlite3.Row # when getting values with fetchall instead on users[1] you can do users['user_id']
     return conn
 
 def create_database():
