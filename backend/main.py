@@ -1,6 +1,8 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from backend.database import create_database
 import random
+
 
 app = FastAPI()
 
