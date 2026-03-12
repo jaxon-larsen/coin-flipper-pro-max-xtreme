@@ -1,14 +1,15 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 function Login() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const navigate = useNavigate();
 
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleLogin = async (e: React.SubmitEvent) => {
+    e.preventDefault(); // stops normal form submit
     setError("");
 
     if (!username || !password) {
@@ -17,7 +18,8 @@ function Login() {
     }
 
     try {
-      const response = await fetch("http://localhost:8000/api/login", {
+      setIsSubmitting(true);
+      const response = await fetch("/api/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
@@ -27,11 +29,25 @@ function Login() {
       if (response.ok) {
         navigate("/");
       } else {
-        setError("Invalid username or password");
+        let message = "Invalid username or password";
+
+        try {
+          const data = (await response.json()) as {
+            detail?: string;
+            message?: string;
+          };
+          message = data.detail || data.message || message;
+        } catch {
+          // If backend does not return JSON, keep the fallback message.
+        }
+
+        setError(message);
       }
     } catch (err) {
       setError("Failed to connect to server");
       console.error(err);
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -53,6 +69,8 @@ function Login() {
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder="Enter your username"
+              autoComplete="username"
+              required
             />
           </div>
           <div className="form-group">
@@ -63,13 +81,17 @@ function Login() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Enter your password"
+              autoComplete="current-password"
+              required
             />
           </div>
           {error && <p className="error">{error}</p>}
-          <button type="submit">Login</button>
+          <button type="submit" disabled={isSubmitting}>
+            {isSubmitting ? "Logging in..." : "Login"}
+          </button>
         </form>
         <p className="signup-link">
-          Don't have an account? <a href="/signup">Sign up</a>
+          Don't have an account? <Link to="/signup">Sign up</Link>
         </p>
       </div>
     </div>
