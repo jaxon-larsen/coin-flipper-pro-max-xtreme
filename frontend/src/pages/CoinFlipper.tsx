@@ -56,7 +56,6 @@ function CoinFlipper() {
   return (
     <>
       <div className="header">
-        <button onClick={handleLogin}>Login</button>
         <img
           src="src/assets/cfpmx_logo.png"
           alt="Coin Flipper Pro Max XTreme Logo"
@@ -79,7 +78,8 @@ function CoinFlipper() {
       )}
       <div className="card">
         <div className="form-group" style={{ marginBottom: "1rem" }}>
-          <label htmlFor="heads-chance-slider">
+          <p className="coin-result">{result}</p>
+          <label className="chance-text" htmlFor="heads-chance-slider">
             Heads chance: {headsChance}% Tails chance: {100 - headsChance}%
           </label>
           <input
@@ -97,7 +97,7 @@ function CoinFlipper() {
           {isFlipping ? "Flipping..." : "Flip coin"}
         </button>
         {error && <p className="error">{error}</p>}
-        <p>{result}</p>
+        <button className="login-button" onClick={handleLogin}>Login</button>
       </div>
     </>
   );

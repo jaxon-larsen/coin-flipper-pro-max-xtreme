@@ -81,7 +81,6 @@ function SignUp() {
 
   return (
     <div className="login-container">
-      <button onClick={() => navigate("/")}>Back</button>
       <div className="login-box">
         <h2>Create Account</h2>
         <form onSubmit={handleSignUp}>
@@ -145,7 +144,7 @@ function SignUp() {
             {isSubmitting ? "Creating account..." : "Sign up"}
           </button>
         </form>
-
+        <button onClick={() => navigate("/")}>Back</button>
         <p className="signup-link">
           Already have an account? <Link to="/login">Login</Link>
         </p>

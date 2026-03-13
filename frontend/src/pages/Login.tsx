@@ -57,7 +57,6 @@ function Login() {
 
   return (
     <div className="login-container">
-      <button onClick={goBack}>Back</button>
       <div className="login-box">
         <h2>Login</h2>
         <form onSubmit={handleLogin}>
@@ -90,6 +89,7 @@ function Login() {
             {isSubmitting ? "Logging in..." : "Login"}
           </button>
         </form>
+        <button onClick={goBack}>Back</button>
         <p className="signup-link">
           Don't have an account? <Link to="/signup">Sign up</Link>
         </p>
