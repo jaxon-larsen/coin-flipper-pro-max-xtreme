@@ -1,6 +1,6 @@
 import sqlite3
 
-from backend.database import get_conn
+from database import get_conn
 
 # flip coin (probabilty can be taken into account but up to suggestions)
 # Also do we plan on doing the calculation for the coin flip in front or backend
@@ -26,12 +26,5 @@ def update_flips(username):
 
     conn.close()
 
-# add_coins
-def add_coins(username):
-    conn = get_conn()
-    cursor = conn.cursor()
 
-# calcuate score
-def calculate_score(username):
-    conn = get_conn()
-    cursor = conn.cursor()
+

@@ -1,6 +1,7 @@
 import sqlite3
 
-from backend.database import get_conn
+from database import get_conn
+from Auth_Services import check_account_locked, record_login_attempts, reset_login_attempts
 
 # this is what you want to call to get info/make changes to backend from frontend
 # Also not hashes have been added at this point 3/11
@@ -12,7 +13,7 @@ def create_user(username,password,email):
     # this is temp code that will be chnaged later when hash is added
     try:
         cursor.execute(
-            "INSERT INTO users(username,password,email) VALUES(?,?,?)",
+            "INSERT INTO users(username,password_hash,email) VALUES(?,?,?)",
             (username,password,email) #replace/change later
         )
         user_id = cursor.lastrowid
@@ -23,8 +24,8 @@ def create_user(username,password,email):
         )
 
         cursor.execute(
-            "INSERT INTO coins(user_id) VALUES(?)",
-            (user_id,)
+            "INSERT INTO user_coins(user_id, coin_id, quantity) VALUES(?,?,?)",
+            (user_id,1,1)
         )
         cursor.execute(
             "INSERT INTO Auth (user_id, salt) VALUES(?,?)",
@@ -56,23 +57,45 @@ def get_user(username):
 def login_user(username,password):
     conn = get_conn()
     cursor = conn.cursor()
+
     cursor.execute(
-        "SELECT * FROM users WHERE username = ? AND password = ?",
-        (username,password)
+        "SELECT * FROM users WHERE username = ?",
+        (username,)
     )
     user = cursor.fetchone()
+
+    #username wrong
+    if not user:
+        conn.close()
+        return {"error": "Wrong username or password"}
+
+    user_id = user["user_id"]
+
+    # locked status
+    if check_account_locked(conn, user_id):
+        conn.close()
+        return {"error":"Account locked try again later"}
+
+    # password
+    if user["password_hash"] != password:
+        record_login_attempts(conn, user_id)
+        conn.close()
+        return {"error": "Wrong username or password"}
+
+    reset_login_attempts(conn, user_id)
+    
     conn.close()
-    return dict(user) if user else None
+    return dict(user) if user else None # chnage to sucess message after testing
 
 # gets user stats with username
 def get_user_stats(username):
     conn = get_conn()
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT User_stats.flips, User_stats_coins, User_stats.score FROM users_stats JOIN Users ON User_stats.user_id = Users.user_id WHERE username = ?",
+        "SELECT User_stats.flips, User_stats.coins, User_stats.score FROM user_stats JOIN Users ON User_stats.user_id = Users.user_id WHERE username = ?",
         (username,)
     )
-    stats = cursor.fetchall()
+    stats = cursor.fetchone()
     conn.close()
     return dict(stats) if stats else None
 
