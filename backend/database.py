@@ -18,6 +18,7 @@ def create_database():
         username TEXT UNIQUE NOT NULL,
         email TEXT UNIQUE NOT NULL,
         password_hash TEXT NOT NULL,
+        salt TEXT NOT NULL,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 
     );''')
@@ -25,7 +26,6 @@ def create_database():
     cur.execute('''CREATE TABLE IF NOT EXISTS Auth(
         auth_id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id INTEGER,
-        salt TEXT,
         failed_attempts INTEGER DEFAULT 0,
         last_attempt DATETIME,
         twofa_code TEXT,

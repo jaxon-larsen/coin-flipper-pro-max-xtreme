@@ -1,0 +1,37 @@
+import ctypes
+import sys
+if sys.platform == "win32":
+    _hasher = ctypes.CDLL("libhash/libhashing.dll")
+elif sys.platform == "darwin":
+    _hasher = ctypes.CDLL("libhash/libhashing.dylib")
+else:
+    _hasher = ctypes.CDLL("libhash/libhashing.so")
+_hasher.Argon2.restype = ctypes.POINTER(ctypes.c_ubyte)
+_hasher.Argon2.argtypes = [
+    ctypes.POINTER(ctypes.c_ubyte),
+    ctypes.c_int,
+    ctypes.POINTER(ctypes.c_ubyte), ctypes.c_int
+]
+
+# when checking passwords the salt needs to be set to the salt of the username that's being checked against
+def password_hash(password:str, set_salt:str = None):
+    no_set_salt_bool = True
+    if set_salt:
+        set_salt = bytes.fromhex(set_salt)
+
+    if set_salt and len(set_salt) == 16:
+        salt_buffer = ctypes.create_string_buffer(set_salt,16)
+        no_set_salt_bool = False
+    else:
+        salt_buffer = ctypes.create_string_buffer(16)
+    val = _hasher.Argon2(ctypes.cast(ctypes.c_char_p(password.encode()), typ=ctypes.POINTER(ctypes.c_ubyte)),
+                        len(password), ctypes.cast(salt_buffer, ctypes.POINTER(ctypes.c_ubyte)), no_set_salt_bool)
+    hashedval = bytes(val[i] for i in range(64)).hex()
+    if no_set_salt_bool:
+        salt = salt_buffer.raw.hex()
+        return hashedval, salt
+    else:
+        return hashedval
+
+
+
