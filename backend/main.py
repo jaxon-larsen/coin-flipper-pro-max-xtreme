@@ -1,14 +1,15 @@
 from contextlib import asynccontextmanager
 from typing import Optional
 from datetime import datetime
+from fastapi.responses import JSONResponse
 
-from fastapi import FastAPI, Query, HTTPException
+from fastapi import FastAPI, Query, HTTPException, Cookie
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, EmailStr
 
-from database import create_database
+from database import create_database, get_conn
 from User_Services import create_user, get_user, login_user
-from Auth_Services import create_session, validate_session, delete_session, cleanup_expired_sessions, add_session_columns
+from Auth_Services import create_session, validate_session, delete_session, cleanup_expired_sessions, add_session_columns, get_user_from_session
 from Game_Services import update_flips
 
 import random
@@ -48,27 +49,62 @@ app.add_middleware(
 )
 
 
+from Auth_Services import get_user_from_session  # Add this import
+
 @app.get("/api/flip")
-def flip_coin(heads_chance: int = Query(50, ge=0, le=100)):
+def flip_coin(heads_chance: int = Query(50, ge=0, le=100), session_token: Optional[str] = Cookie(None)):
+    # Get user from session if logged in
+    username = None
+    if session_token:
+        user_id = get_user_from_session(session_token)
+        if user_id:
+            # You'll need a function to get username from user_id
+            # For now, let's add a helper function
+            conn = get_conn()
+            cursor = conn.cursor()
+            cursor.execute("SELECT username FROM users WHERE user_id = ?", (user_id,))
+            result = cursor.fetchone()
+            if result:
+                username = result['username']
+            conn.close()
+    
+    # Perform coin flip
     heads_probability = heads_chance / 100
     result = "Heads" if random.random() < heads_probability else "Tails"
-    update_flips()
-    return {"result": result}
+    
+    # Update flips if user is logged in
+    if username:
+        update_flips(username)
+    
+    return {"result": result, "username": username}
+
 
 @app.post("/api/login")
 def login(data: LoginRequest):
-    user = login_user(data.username, data.password)
+    print(f"Login attempt for username: {data.username}")  # Add logging
     
-    # Check if the result is an error
-    if isinstance(user, dict) and "error" in user:
-        raise HTTPException(status_code=401, detail=user["error"])
+    user = login_user(data.username, data.password)
+    print(f"Login result: {user}")  # Add logging
+    
+    # Check if the result is an error dictionary
+    if user and isinstance(user, dict):
+        if "error" in user:
+            print(f"Login error: {user['error']}")
+            raise HTTPException(status_code=401, detail=user["error"])
     
     if not user:
+        print("No user found")
         raise HTTPException(status_code=401, detail="Invalid login")
     
     # Create session
-    session_token = create_session(user["user_id"])
+    try:
+        session_token = create_session(user["user_id"])
+        print(f"Session created: {session_token}")
+    except Exception as e:
+        print(f"Session creation error: {e}")
+        raise HTTPException(status_code=500, detail="Failed to create session")
     
+    # Create response with user data
     response = JSONResponse(content={
         "message": "Login successful", 
         "user": {
@@ -78,17 +114,19 @@ def login(data: LoginRequest):
         }
     })
     
+    # Set cookie
     response.set_cookie(
         key="session_token",
         value=session_token,
         httponly=True,
-        max_age=86400,
+        max_age=86400,  # 24 hours in seconds
         expires=86400,
         samesite="lax",
-        secure=False,
+        secure=False,  # Set to True in production
         path="/"
     )
     
+    print("Login successful, returning response")
     return response
 
 @app.post("/api/signup")
@@ -112,4 +150,11 @@ def signup(data: SignupRequests):
             )
         raise HTTPException(status_code=500, detail=str(e))
     
-
+@app.post("/api/logout")
+def logout(session_token: Optional[str] = Cookie(None)):
+    if session_token:
+        delete_session(session_token)
+    
+    response = JSONResponse(content={"message": "Logged out successfully"})
+    response.delete_cookie("session_token", path="/")
+    return response

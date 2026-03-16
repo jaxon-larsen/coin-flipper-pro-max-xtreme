@@ -14,6 +14,8 @@ function CoinFlipper() {
   const [headsChance, setHeadsChance] = useState(50);
   const navigate = useNavigate();
 
+  
+
   const flipCoin = async () => {
     setError("");
     setResult("");
@@ -25,8 +27,9 @@ function CoinFlipper() {
 
     try {
       setIsFlipping(true);
-      const response = await fetch(`/api/flip?heads_chance=${headsChance}`);
-
+      const response = await fetch(`/api/flip?heads_chance=${headsChance}`, {
+        credentials: 'include'  // This sends the session cookie
+      });
       if (!response.ok) {
         await animationDelay;
         setError("Unable to flip coin right now");

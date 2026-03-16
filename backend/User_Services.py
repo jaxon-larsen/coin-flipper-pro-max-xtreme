@@ -53,7 +53,7 @@ def get_user(username):
 
 # password hash insert here later
 # I have it returning user info rn to confirm login but will probably chnage later
-def login_user(username,password):
+def login_user(username, password):
     conn = get_conn()
     cursor = conn.cursor()
 
@@ -63,28 +63,27 @@ def login_user(username,password):
     )
     user = cursor.fetchone()
 
-    #username wrong
     if not user:
         conn.close()
-        return {"error": "Wrong username"}
+        return {"error": "Invalid username or password"}
 
     user_id = user["user_id"]
 
-    # locked status
     if check_account_locked(conn, user_id):
         conn.close()
-        return {"error":"Account locked try again later"}
+        return {"error": "Account locked. Please try again later"}
 
-    # password
-    if user["password_hash"] != password:
+    if user["password_hash"].strip() != password.strip():
         record_login_attempts(conn, user_id)
         conn.close()
-        return {"error": password}
+        return {"error": "Invalid username or password"}
 
     reset_login_attempts(conn, user_id)
     
+    # Return the user as a dictionary without the error key
+    user_dict = dict(user)
     conn.close()
-    return dict(user) if user else None # chnage to sucess message after testing
+    return user_dict
 
 # gets user stats with username
 def get_user_stats(username):
