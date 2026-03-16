@@ -12,8 +12,11 @@ _hasher.Argon2.argtypes = [
     ctypes.c_int,
     ctypes.POINTER(ctypes.c_ubyte), ctypes.c_int
 ]
+_hasher.BLAKEhash.restype = ctypes.POINTER(ctypes.c_ubyte)
+_hasher.BLAKEhash.argtypes = [ctypes.POINTER(ctypes.c_ubyte), ctypes.c_int, ctypes.c_int]
 
 # when checking passwords the salt needs to be set to the salt of the username that's being checked against
+# non-deterministic without salt
 def password_hash(password:str, set_salt:str = None):
     no_set_salt_bool = True
     if set_salt:
@@ -33,5 +36,9 @@ def password_hash(password:str, set_salt:str = None):
     else:
         return hashedval
 
-
+# deterministic
+def blake_hash(message:str, bytes_returned:int = 16):
+    hashed_val = _hasher.BLAKEhash(ctypes.cast(ctypes.c_char_p(message.encode()),
+                                               typ=ctypes.POINTER(ctypes.c_ubyte)), len(message), bytes_returned)
+    return bytes(hashed_val[i] for i in range(bytes_returned)).hex()
 

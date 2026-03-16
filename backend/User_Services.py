@@ -2,19 +2,20 @@ import sqlite3
 
 from database import get_conn
 from Auth_Services import check_account_locked, record_login_attempts, reset_login_attempts, add_session_columns
-
+from hash import password_hash, blake_hash
 # this is what you want to call to get info/make changes to backend from frontend
 # Also not hashes have been added at this point 3/11
 
 def create_user(username,password,email):
     conn = get_conn()
     cursor = conn.cursor()
-
+    hashed_password, salt = password_hash(password)
+    hashed_username = blake_hash(username)
     # this is temp code that will be chnaged later when hash is added
     try:
         cursor.execute(
-            "INSERT INTO users(username,password_hash,email) VALUES(?,?,?)",
-            (username,password,email) #replace/change later
+            "INSERT INTO users(username,password_hash,email,salt) VALUES(?,?,?)",
+            (hashed_username,hashed_password,email,salt) #replace/change later
         )
         user_id = cursor.lastrowid
 
@@ -42,9 +43,10 @@ def create_user(username,password,email):
 def get_user(username):
     conn = get_conn()
     cursor = conn.cursor()
+    hashed_username = blake_hash(username)
     cursor.execute(
         "SELECT * FROM users WHERE username = ?",
-        (username,)
+        (hashed_username,)
     )
     user = cursor.fetchone()
     conn.close()
@@ -56,10 +58,10 @@ def get_user(username):
 def login_user(username, password):
     conn = get_conn()
     cursor = conn.cursor()
-
+    hashed_username = blake_hash(username)
     cursor.execute(
         "SELECT * FROM users WHERE username = ?",
-        (username,)
+        (hashed_username,)
     )
     user = cursor.fetchone()
 
@@ -68,12 +70,13 @@ def login_user(username, password):
         return {"error": "Invalid username or password"}
 
     user_id = user["user_id"]
-
+    user_salt = user["salt"]
+    hashed_password = password_hash(password, user_salt)
     if check_account_locked(conn, user_id):
         conn.close()
         return {"error": "Account locked. Please try again later"}
 
-    if user["password_hash"].strip() != password.strip():
+    if user["password_hash"].strip() != hashed_password.strip():
         record_login_attempts(conn, user_id)
         conn.close()
         return {"error": "Invalid username or password"}
@@ -89,9 +92,10 @@ def login_user(username, password):
 def get_user_stats(username):
     conn = get_conn()
     cursor = conn.cursor()
+    hashed_username = blake_hash(username)
     cursor.execute(
         "SELECT User_stats.flips, User_stats.coins FROM user_stats JOIN Users ON User_stats.user_id = Users.user_id WHERE username = ?",
-        (username,)
+        (hashed_username,)
     )
     stats = cursor.fetchone()
     conn.close()
