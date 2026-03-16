@@ -1,8 +1,7 @@
 import sqlite3
 
 from database import get_conn
-from Auth_Services import check_account_locked, record_login_attempts, reset_login_attempts
-from authenticator import password_hash
+from Auth_Services import check_account_locked, record_login_attempts, reset_login_attempts, add_session_columns
 
 # this is what you want to call to get info/make changes to backend from frontend
 # Also not hashes have been added at this point 3/11
@@ -12,12 +11,10 @@ def create_user(username,password,email):
     cursor = conn.cursor()
 
     # this is temp code that will be chnaged later when hash is added
-    hashed_password, salt = password_hash(password)
-
     try:
         cursor.execute(
-            "INSERT INTO users(username,password_hash,email, salt) VALUES(?,?,?,?)",
-            (username,hashed_password,email, salt) #replace/change later
+            "INSERT INTO users(username,password_hash,email) VALUES(?,?,?)",
+            (username,password,email) #replace/change later
         )
         user_id = cursor.lastrowid
 
@@ -25,17 +22,15 @@ def create_user(username,password,email):
             "INSERT INTO User_stats(user_id) VALUES(?)",
             (user_id,)
         )
-
         cursor.execute(
-            "INSERT INTO user_coins(user_id, coin_id, quantity) VALUES(?,?,?)",
-            (user_id,1,1)
+            "INSERT INTO Auth (user_id) VALUES(?)",
+            (user_id,)
         )
-        """
-        cursor.execute(
-            "INSERT INTO Auth (user_id, salt) VALUES(?,?)",
-            (user_id,"salt placeholder")#replace/change later
-        )"""
+        
         conn.commit()
+
+        add_session_columns
+
         return user_id
     except sqlite3.IntegrityError as e:
         conn.rollback()
@@ -71,7 +66,7 @@ def login_user(username,password):
     #username wrong
     if not user:
         conn.close()
-        return {"error": "Wrong username or password"}
+        return {"error": "Wrong username"}
 
     user_id = user["user_id"]
 
@@ -79,13 +74,12 @@ def login_user(username,password):
     if check_account_locked(conn, user_id):
         conn.close()
         return {"error":"Account locked try again later"}
-    user_salt = user["salt"]
-    hashed_password = password_hash(password, user_salt)
+
     # password
-    if user["password_hash"] != hashed_password:
+    if user["password_hash"] != password:
         record_login_attempts(conn, user_id)
         conn.close()
-        return {"error": "Wrong username or password"}
+        return {"error": password}
 
     reset_login_attempts(conn, user_id)
     
@@ -97,7 +91,7 @@ def get_user_stats(username):
     conn = get_conn()
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT User_stats.flips, User_stats.coins, User_stats.score FROM user_stats JOIN Users ON User_stats.user_id = Users.user_id WHERE username = ?",
+        "SELECT User_stats.flips, User_stats.coins FROM user_stats JOIN Users ON User_stats.user_id = Users.user_id WHERE username = ?",
         (username,)
     )
     stats = cursor.fetchone()

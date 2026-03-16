@@ -10,8 +10,9 @@ def update_flips(username):
     conn = get_conn()
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT User_stats.flips Users.user_id FROM users_stats JOIN Users ON User_stats.user_id = Users.user_id WHERE username = ?",
-    (username,))
+        "SELECT User_stats.flips, Users.user_id FROM User_stats JOIN Users ON User_stats.user_id = Users.user_id WHERE username = ?",
+    (username,)
+    )
 
     results = cursor.fetchone()
     if results:
@@ -19,7 +20,7 @@ def update_flips(username):
         current_flips = results['flips']
 
         cursor.execute(
-            "UPDATE users_stats SET flips = ? WHERE user_id = ?",
+            "UPDATE User_stats SET flips = ? WHERE user_id = ?",
             (current_flips +1, user_id)
                    )
         conn.commit()

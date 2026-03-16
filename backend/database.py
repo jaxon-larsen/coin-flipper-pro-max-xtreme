@@ -33,30 +33,17 @@ def create_database():
         FOREIGN KEY (user_id) REFERENCES Users(user_id)
     );''')
 
-    cur.execute('''CREATE TABLE IF NOT EXISTS coins(
-        coin_id INTEGER PRIMARY KEY AUTOINCREMENT,
-        coin_name TEXT,
-        probability INTEGER
-
-    );''')
-
-    cur.execute('''CREATE TABLE IF NOT EXISTS user_coins(
-        user_id INTEGER,
-        coin_id INTEGER,
-        quantity TINYINT,
-        FOREIGN KEY(user_id) REFERENCES Users(user_id),
-        FOREIGN KEY(coin_id) REFERENCES coins(coin_id)
-    );''')
-
     cur.execute('''CREATE TABLE IF NOT EXISTS User_stats(
         user_id INTEGER PRIMARY KEY,
         flips INTEGER DEFAULT 0,
         coins INTEGER DEFAULT 0,
-        score INTEGER DEFAULT 0,
         FOREIGN KEY(user_id) REFERENCES Users(user_id)
     );''')
+
     conn.commit()
     conn.close()
+
+
 
 # ONLY FOR TESTING COMMENT OUT AFTER YOU ARE DONE
 def clear_database():
