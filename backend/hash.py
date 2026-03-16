@@ -1,5 +1,6 @@
 import ctypes
 import sys
+
 if sys.platform == "win32":
     _hasher = ctypes.CDLL("libhash/libhashing.dll")
 elif sys.platform == "darwin":
@@ -10,35 +11,56 @@ _hasher.Argon2.restype = ctypes.POINTER(ctypes.c_ubyte)
 _hasher.Argon2.argtypes = [
     ctypes.POINTER(ctypes.c_ubyte),
     ctypes.c_int,
-    ctypes.POINTER(ctypes.c_ubyte), ctypes.c_int
+    ctypes.POINTER(ctypes.c_ubyte),
+    ctypes.c_int,
 ]
 _hasher.BLAKEhash.restype = ctypes.POINTER(ctypes.c_ubyte)
-_hasher.BLAKEhash.argtypes = [ctypes.POINTER(ctypes.c_ubyte), ctypes.c_int, ctypes.c_int]
+_hasher.BLAKEhash.argtypes = [
+    ctypes.POINTER(ctypes.c_ubyte),
+    ctypes.c_int,
+    ctypes.c_int,
+]
+
 
 # when checking passwords the salt needs to be set to the salt of the username that's being checked against
 # non-deterministic without salt
-def password_hash(password:str, set_salt:str = None):
+def password_hash(password: str, set_salt: str = ""):
     no_set_salt_bool = True
-    if set_salt:
-        set_salt = bytes.fromhex(set_salt)
+    salt_bytes = None
 
-    if set_salt and len(set_salt) == 16:
-        salt_buffer = ctypes.create_string_buffer(set_salt,16)
+    if set_salt:
+        salt_bytes = bytes.fromhex(set_salt)
+
+    if salt_bytes and len(salt_bytes) == 16:
+        salt_buffer = ctypes.create_string_buffer(salt_bytes, 16)
         no_set_salt_bool = False
     else:
         salt_buffer = ctypes.create_string_buffer(16)
-    val = _hasher.Argon2(ctypes.cast(ctypes.c_char_p(password.encode()), typ=ctypes.POINTER(ctypes.c_ubyte)),
-                        len(password), ctypes.cast(salt_buffer, ctypes.POINTER(ctypes.c_ubyte)), no_set_salt_bool)
+
+    password_bytes = password.encode()
+    val = _hasher.Argon2(
+        ctypes.cast(
+            ctypes.c_char_p(password_bytes), typ=ctypes.POINTER(ctypes.c_ubyte)
+        ),
+        len(password),
+        ctypes.cast(salt_buffer, ctypes.POINTER(ctypes.c_ubyte)),
+        no_set_salt_bool,
+    )
     hashedval = bytes(val[i] for i in range(64)).hex()
+
     if no_set_salt_bool:
         salt = salt_buffer.raw.hex()
         return hashedval, salt
-    else:
-        return hashedval
+
+    return hashedval
+
 
 # deterministic
-def blake_hash(message:str, bytes_returned:int = 16):
-    hashed_val = _hasher.BLAKEhash(ctypes.cast(ctypes.c_char_p(message.encode()),
-                                               typ=ctypes.POINTER(ctypes.c_ubyte)), len(message), bytes_returned)
+def blake_hash(message: str, bytes_returned: int = 16):
+    message_bytes = message.encode()
+    hashed_val = _hasher.BLAKEhash(
+        ctypes.cast(ctypes.c_char_p(message_bytes), typ=ctypes.POINTER(ctypes.c_ubyte)),
+        len(message),
+        bytes_returned,
+    )
     return bytes(hashed_val[i] for i in range(bytes_returned)).hex()
-

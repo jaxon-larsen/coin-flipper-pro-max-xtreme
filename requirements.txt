@@ -11,3 +11,4 @@ python-multipart
 
 # Optional but Recommended
 pydantic
+email-validator
