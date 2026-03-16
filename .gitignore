@@ -22,7 +22,6 @@ venv/
 env/
 
 # Local database and runtime state
-*.db
 *.sqlite
 *.sqlite3
 
