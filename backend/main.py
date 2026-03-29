@@ -58,8 +58,6 @@ def flip_coin(heads_chance: int = Query(50, ge=0, le=100), session_token: Option
     if session_token:
         user_id = get_user_from_session(session_token)
         if user_id:
-            # You'll need a function to get username from user_id
-            # For now, let's add a helper function
             conn = get_conn()
             cursor = conn.cursor()
             cursor.execute("SELECT username FROM users WHERE user_id = ?", (user_id,))
@@ -81,10 +79,10 @@ def flip_coin(heads_chance: int = Query(50, ge=0, le=100), session_token: Option
 
 @app.post("/api/login")
 def login(data: LoginRequest):
-    print(f"Login attempt for username: {data.username}")  # Add logging
+    print(f"Login attempt for username: {data.username}")
     
     user = login_user(data.username, data.password)
-    print(f"Login result: {user}")  # Add logging
+    print(f"Login result: {user}") 
     
     # Check if the result is an error dictionary
     if user and isinstance(user, dict):
@@ -119,10 +117,10 @@ def login(data: LoginRequest):
         key="session_token",
         value=session_token,
         httponly=True,
-        max_age=86400,  # 24 hours in seconds
-        expires=86400,
+        max_age=3600,  
+        expires=3600,
         samesite="lax",
-        secure=False,  # Set to True in production
+        secure=True,  
         path="/"
     )
     
