@@ -1,12 +1,15 @@
 import ctypes
 import sys
+from pathlib import Path
+
+_LIBHASH_DIR = Path(__file__).resolve().parent / "libhash"
 
 if sys.platform == "win32":
-    _hasher = ctypes.CDLL("libhash/libhashing.dll")
+    _hasher = ctypes.CDLL(str(_LIBHASH_DIR / "libhashing.dll"))
 elif sys.platform == "darwin":
-    _hasher = ctypes.CDLL("libhash/libhashing.dylib")
+    _hasher = ctypes.CDLL(str(_LIBHASH_DIR / "libhashing.dylib"))
 else:
-    _hasher = ctypes.CDLL("libhash/libhashing.so")
+    _hasher = ctypes.CDLL(str(_LIBHASH_DIR / "libhashing.so"))
 _hasher.Argon2.restype = ctypes.POINTER(ctypes.c_ubyte)
 _hasher.Argon2.argtypes = [
     ctypes.POINTER(ctypes.c_ubyte),
