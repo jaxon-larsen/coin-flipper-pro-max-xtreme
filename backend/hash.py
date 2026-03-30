@@ -24,7 +24,19 @@ _hasher.BLAKEhash.argtypes = [
     ctypes.c_int,
 ]
 
+_LIBPASS_DIR = Path(__file__).resolve().parent / "libpass"
+if sys.platform == "win32":
+    _pass = ctypes.CDLL(str(_LIBPASS_DIR / "libpass.dll"))
+elif sys.platform == "darwin":
+    _pass = ctypes.CDLL(str(_LIBPASS_DIR / "libpass.dylib"))
+else:
+    _pass = ctypes.CDLL(str(_LIBPASS_DIR / "libpass.so"))
 
+_pass.cleaninput.restype = None
+_pass.cleaninput.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p]
+_pass.validate_password.restype = ctypes.c_bool
+_pass.validate_password.argtypes = [ctypes.c_char_p,
+    ctypes.c_int]
 # when checking passwords the salt needs to be set to the salt of the username that's being checked against
 # non-deterministic without salt
 def password_hash(password: str, set_salt: str = ""):
@@ -67,3 +79,14 @@ def blake_hash(message: str, bytes_returned: int = 16):
         bytes_returned,
     )
     return bytes(hashed_val[i] for i in range(bytes_returned)).hex()
+
+def clean_input(dirtyinput:str):
+    cleanedinput = ctypes.create_string_buffer(len(dirtyinput) + 1)
+    _pass.cleaninput(dirtyinput.encode(), len(dirtyinput), cleanedinput)
+    return cleanedinput.value.decode()
+
+def validate(password:str):
+    password = clean_input(password)
+    valid = _pass.validate_password(password.encode(), len(password))
+    return valid
+

@@ -7,7 +7,7 @@ from Auth_Services import (
     reset_login_attempts,
     add_session_columns,
 )
-from hash import password_hash, blake_hash
+from hash import password_hash, blake_hash, validate, clean_input
 
 # this is what you want to call to get info/make changes to backend from frontend
 # Also not hashes have been added at this point 3/11
@@ -17,11 +17,13 @@ def create_user(username, password, email):
     conn = get_conn()
     cursor = conn.cursor()
     hashed_password, salt = password_hash(password)
+    cleaned_username = clean_input(username)
     # this is temp code that will be chnaged later when hash is added
+
     try:
         cursor.execute(
             "INSERT INTO users(username,password_hash,email,salt) VALUES(?,?,?,?)",
-            (username, hashed_password, email, salt),
+            (cleaned_username, hashed_password, email, salt),  # replace/change later
         )
         user_id = cursor.lastrowid
 
@@ -44,7 +46,8 @@ def create_user(username, password, email):
 def get_user(username):
     conn = get_conn()
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM users WHERE username = ?", (username,))
+    cleaned_username = clean_input(username)
+    cursor.execute("SELECT * FROM users WHERE username = ?", (cleaned_username,))
     user = cursor.fetchone()
     conn.close()
 
@@ -56,7 +59,8 @@ def get_user(username):
 def login_user(username, password):
     conn = get_conn()
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM users WHERE username = ?", (username,))
+    cleaned_username = clean_input(username)
+    cursor.execute("SELECT * FROM users WHERE username = ?", (cleaned_username,))
     user = cursor.fetchone()
 
     if not user:
@@ -87,9 +91,10 @@ def login_user(username, password):
 def get_user_stats(username):
     conn = get_conn()
     cursor = conn.cursor()
+    cleaned_username = clean_input(username)
     cursor.execute(
         "SELECT User_stats.flips, User_stats.coins FROM user_stats JOIN Users ON User_stats.user_id = Users.user_id WHERE username = ?",
-        (username,),
+        (cleaned_username,),
     )
     stats = cursor.fetchone()
     conn.close()
