@@ -8,7 +8,6 @@ export type Progression = {
   tails_total: number;
   base_heads_chance: number;
   effective_heads_chance: number;
-  max_multi_flip: number;
 };
 
 export type FlipResponse = {
@@ -33,6 +32,22 @@ export const SHOP_ITEMS = {
     cost: 12,
   },
 } as const;
+
+let cachedShopConfig: typeof SHOP_ITEMS | null = null;
+
+export async function fetchShopConfig(): Promise<typeof SHOP_ITEMS> {
+  if (cachedShopConfig) return cachedShopConfig;
+  
+  try {
+    const response = await fetch("/api/shop-config");
+    if (!response.ok) throw new Error("Failed to fetch shop config");
+    const data = (await response.json()) as { items: typeof SHOP_ITEMS };
+    cachedShopConfig = data.items;
+    return cachedShopConfig;
+  } catch {
+    return SHOP_ITEMS;
+  }
+}
 
 export async function fetchProgression(): Promise<Progression> {
   const response = await fetch("/api/player/stats", {
@@ -86,5 +101,17 @@ async function readApiError(response: Response): Promise<string> {
     return data.detail || data.message || fallbackMessage;
   } catch {
     return fallbackMessage;
+  }
+}
+
+export async function logout(): Promise<void> {
+  const response = await fetch("/api/logout", {
+    method: "POST",
+    credentials: "include",
+  });
+
+  if (!response.ok) {
+    const error = await readApiError(response);
+    throw new Error(error);
   }
 }

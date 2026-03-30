@@ -8,6 +8,7 @@ import {
   fetchProgression,
   flipCoins,
   purchaseShopItem,
+  logout,
   SHOP_ITEMS,
   type Progression,
 } from "../services/gameApi";
@@ -118,7 +119,7 @@ function CoinFlipper() {
       setDisplayTailsTotal(next.tails_total);
       writeStoredTotals(next.user_id, next.heads_total, next.tails_total);
       setActiveFlipCount((current) => {
-        const nextMax = Math.min(next.owned_coins, next.max_multi_flip);
+        const nextMax = next.owned_coins;
         return Math.max(1, Math.min(current, nextMax));
       });
     } catch {
@@ -171,7 +172,7 @@ function CoinFlipper() {
   ]);
 
   const flipCoin = async () => {
-    const flipCount = Math.max(1, Math.min(ownedCoins, maxMultiFlip));
+    const flipCount = Math.max(1, ownedCoins);
     setError("");
     setResult("");
     setShowFlipAnimation(true);
@@ -261,7 +262,7 @@ function CoinFlipper() {
       setCurrentUserId(next.user_id);
       setDisplayHeadsTotal(next.heads_total);
       setDisplayTailsTotal(next.tails_total);
-      const nextMax = Math.min(next.owned_coins, next.max_multi_flip);
+      const nextMax = next.owned_coins;
       setActiveFlipCount((current) => Math.max(1, Math.min(current, nextMax)));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Purchase failed");
@@ -274,9 +275,19 @@ function CoinFlipper() {
     navigate("/login");
   };
 
-  const headsBoost = isAuthed
-    ? (progression?.heads_boost ?? 0)
-    : guestHeadsBoost;
+  const handleLogout = async () => {
+    try {
+      await logout();
+      setIsAuthed(false);
+      setCurrentUserId(null);
+      setProgression(null);
+      setError("");
+      setActiveFlipCount(1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Logout failed");
+    }
+  };
+
   const effectiveChance = isAuthed
     ? (progression?.effective_heads_chance ?? 50)
     : Math.min(95, 50 + guestHeadsBoost);
@@ -292,10 +303,7 @@ function CoinFlipper() {
   const ownedCoins = isAuthed
     ? (progression?.owned_coins ?? 1)
     : guestOwnedCoins;
-  const maxMultiFlip = isAuthed
-    ? (progression?.max_multi_flip ?? 1)
-    : guestOwnedCoins;
-  const maxSelectableFlips = Math.max(1, Math.min(ownedCoins, maxMultiFlip));
+  const maxSelectableFlips = Math.max(1, ownedCoins);
   const canAffordBoost = headsCurrency >= SHOP_ITEMS.heads_boost.cost;
   const canAffordCoin = headsCurrency >= SHOP_ITEMS.extra_coin.cost;
 
@@ -308,9 +316,15 @@ function CoinFlipper() {
           className="app-logo"
         />
         <div className="header-login-wrapper">
-          <button className="login-button" onClick={handleLogin}>
-            Login
-          </button>
+          {!isAuthed ? (
+            <button className="login-button" onClick={handleLogin}>
+              Login
+            </button>
+          ) : (
+            <button className="login-button" onClick={handleLogout}>
+              Logout
+            </button>
+          )}
         </div>
       </div>
 
@@ -320,7 +334,6 @@ function CoinFlipper() {
           <p className="chance-text">
             Heads/Tails chance: {effectiveChance}% / {100 - effectiveChance}%
           </p>
-          <p className="chance-text">Base 50/50 + Boost {headsBoost}%</p>
           <p className="chance-text">Heads currency: {headsCurrency}</p>
           <p className="chance-text">
             Stored totals: Heads {headsTotal} | Tails {tailsTotal}
@@ -357,7 +370,6 @@ function CoinFlipper() {
             <div className="coin-visual coin-placeholder">Ready</div>
           )}
           <p className="coin-result">{result}</p>
-          <p className="chance-text">Flip Actions</p>
           <button
             onClick={flipCoin}
             disabled={isFlipping || isHydrating || isPurchasing}

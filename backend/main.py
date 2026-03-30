@@ -22,6 +22,7 @@ from Game_Services import (
     apply_flip_results,
     apply_purchase,
     get_user_progression,
+    SHOP_ITEMS,
 )
 
 import random
@@ -103,6 +104,11 @@ def purchase_item(data: PurchaseRequest, session_token: Optional[str] = Cookie(N
         "item": data.item,
         "progression": progression,
     }
+
+
+@app.get("/api/shop-config")
+def shop_config():
+    return {"items": SHOP_ITEMS}
 
 
 @app.get("/api/flip")

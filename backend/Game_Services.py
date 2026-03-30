@@ -50,7 +50,6 @@ def get_user_progression(user_id: int) -> Optional[Dict[str, int]]:
         "tails_total": int(row["tails_total"] or 0),
         "base_heads_chance": BASE_HEADS_CHANCE,
         "effective_heads_chance": get_effective_heads_chance(heads_boost),
-        "max_multi_flip": int(row["owned_coins"] or 1),
     }
 
 
