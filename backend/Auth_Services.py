@@ -120,7 +120,6 @@ def cleanup_expired_sessions():
     return rows_affected
 
 def get_user_from_session(session_token: str):
-    """Quick way to get user_id from session"""
     if not session_token:
         return None
     
@@ -143,7 +142,6 @@ from datetime import datetime, timedelta
 SESSION_DURATION = timedelta(hours=1)
 
 def create_session(user_id):
-    """Create a new session for a user"""
     conn = get_conn()
     cursor = conn.cursor()
     

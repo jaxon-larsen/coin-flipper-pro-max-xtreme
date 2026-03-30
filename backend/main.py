@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import os
 from typing import Optional
 from datetime import datetime
 from fastapi.responses import JSONResponse
@@ -66,9 +67,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-
-from Auth_Services import get_user_from_session  # Add this import
 
 
 @app.get("/api/player/stats")
@@ -157,10 +155,10 @@ def flip_coin(
 
 @app.post("/api/login")
 def login(data: LoginRequest):
-    print(f"Login attempt for username: {data.username}")  # Add logging
+    print(f"Login attempt for username: {data.username}")
 
     user = login_user(data.username, data.password)
-    print(f"Login result: {user}")  # Add logging
+    print(f"Login result: {user}")
 
     # Check if the result is an error dictionary
     if user and isinstance(user, dict):
@@ -197,10 +195,10 @@ def login(data: LoginRequest):
         key="session_token",
         value=session_token,
         httponly=True,
-        max_age=86400,  # 24 hours in seconds
-        expires=86400,
+        max_age=3600,
+        expires=3600,
         samesite="lax",
-        secure=False,  # Set to True in production
+        secure=os.getenv("COOKIE_SECURE", "false").lower() == "true",
         path="/",
     )
 
