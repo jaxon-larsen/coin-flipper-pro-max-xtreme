@@ -7,7 +7,7 @@ from Auth_Services import (
     reset_login_attempts,
     add_session_columns,
 )
-from hash import password_hash, blake_hash
+from hash import password_hash, blake_hash, validate, clean_input
 
 # this is what you want to call to get info/make changes to backend from frontend
 # Also not hashes have been added at this point 3/11
@@ -17,12 +17,13 @@ def create_user(username, password, email):
     conn = get_conn()
     cursor = conn.cursor()
     hashed_password, salt = password_hash(password)
-    hashed_username = blake_hash(username)
+    cleaned_username = clean_input(username)
     # this is temp code that will be chnaged later when hash is added
+
     try:
         cursor.execute(
             "INSERT INTO users(username,password_hash,email,salt) VALUES(?,?,?,?)",
-            (hashed_username, hashed_password, email, salt),  # replace/change later
+            (cleaned_username, hashed_password, email, salt),  # replace/change later
         )
         user_id = cursor.lastrowid
 
@@ -45,8 +46,8 @@ def create_user(username, password, email):
 def get_user(username):
     conn = get_conn()
     cursor = conn.cursor()
-    hashed_username = blake_hash(username)
-    cursor.execute("SELECT * FROM users WHERE username = ?", (hashed_username,))
+    cleaned_username = clean_input(username)
+    cursor.execute("SELECT * FROM users WHERE username = ?", (cleaned_username,))
     user = cursor.fetchone()
     conn.close()
 
@@ -58,8 +59,8 @@ def get_user(username):
 def login_user(username, password):
     conn = get_conn()
     cursor = conn.cursor()
-    hashed_username = blake_hash(username)
-    cursor.execute("SELECT * FROM users WHERE username = ?", (hashed_username,))
+    cleaned_username = clean_input(username)
+    cursor.execute("SELECT * FROM users WHERE username = ?", (cleaned_username,))
     user = cursor.fetchone()
 
     if not user:
