@@ -52,6 +52,30 @@ def create_database():
     );"""
     )
 
+    # Backfill new progression fields for existing databases.
+    cur.execute("PRAGMA table_info(User_stats)")
+    user_stats_columns = {column[1] for column in cur.fetchall()}
+
+    if "heads_boost" not in user_stats_columns:
+        cur.execute(
+            "ALTER TABLE User_stats ADD COLUMN heads_boost INTEGER NOT NULL DEFAULT 0"
+        )
+
+    if "owned_coins" not in user_stats_columns:
+        cur.execute(
+            "ALTER TABLE User_stats ADD COLUMN owned_coins INTEGER NOT NULL DEFAULT 1"
+        )
+
+    if "heads_total" not in user_stats_columns:
+        cur.execute(
+            "ALTER TABLE User_stats ADD COLUMN heads_total INTEGER NOT NULL DEFAULT 0"
+        )
+
+    if "tails_total" not in user_stats_columns:
+        cur.execute(
+            "ALTER TABLE User_stats ADD COLUMN tails_total INTEGER NOT NULL DEFAULT 0"
+        )
+
     conn.commit()
     conn.close()
 

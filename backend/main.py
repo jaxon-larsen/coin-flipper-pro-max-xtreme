@@ -9,25 +9,44 @@ from pydantic import BaseModel, EmailStr
 
 from database import create_database, get_conn
 from User_Services import create_user, get_user, login_user
-from Auth_Services import create_session, validate_session, delete_session, cleanup_expired_sessions, add_session_columns, get_user_from_session
-from Game_Services import update_flips
+from Auth_Services import (
+    create_session,
+    validate_session,
+    delete_session,
+    cleanup_expired_sessions,
+    add_session_columns,
+    get_user_from_session,
+)
+from Game_Services import (
+    apply_flip_results,
+    apply_purchase,
+    get_user_progression,
+)
 
 import random
 
+
 class LoginRequest(BaseModel):
-    username:str
-    password:str
+    username: str
+    password: str
+
 
 class SignupRequests(BaseModel):
-    username:str
+    username: str
     email: EmailStr
     password: str
+
+
+class PurchaseRequest(BaseModel):
+    item: str
+
 
 class UserResponse(BaseModel):
     user_id: int
     username: str
     email: str
     created_at: Optional[str] = None
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -51,51 +70,108 @@ app.add_middleware(
 
 from Auth_Services import get_user_from_session  # Add this import
 
+
+@app.get("/api/player/stats")
+def player_stats(session_token: Optional[str] = Cookie(None)):
+    user_id = get_user_from_session(session_token) if session_token else None
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Authentication required")
+
+    progression = get_user_progression(user_id)
+    if not progression:
+        raise HTTPException(status_code=404, detail="User progression not found")
+
+    return progression
+
+
+@app.post("/api/player/purchase")
+def purchase_item(data: PurchaseRequest, session_token: Optional[str] = Cookie(None)):
+    user_id = get_user_from_session(session_token) if session_token else None
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Authentication required")
+
+    try:
+        progression = apply_purchase(user_id, data.item)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if not progression:
+        raise HTTPException(status_code=404, detail="User progression not found")
+
+    return {
+        "message": "Purchase successful",
+        "item": data.item,
+        "progression": progression,
+    }
+
+
 @app.get("/api/flip")
-def flip_coin(heads_chance: int = Query(50, ge=0, le=100), session_token: Optional[str] = Cookie(None)):
-    # Get user from session if logged in
-    username = None
-    if session_token:
-        user_id = get_user_from_session(session_token)
-        if user_id:
-            # You'll need a function to get username from user_id
-            # For now, let's add a helper function
-            conn = get_conn()
-            cursor = conn.cursor()
-            cursor.execute("SELECT username FROM users WHERE user_id = ?", (user_id,))
-            result = cursor.fetchone()
-            if result:
-                username = result['username']
-            conn.close()
-    
-    # Perform coin flip
-    heads_probability = heads_chance / 100
-    result = "Heads" if random.random() < heads_probability else "Tails"
-    
-    # Update flips if user is logged in
-    if username:
-        update_flips(username)
-    
-    return {"result": result, "username": username}
+def flip_coin(
+    flip_count: int = Query(1, ge=1),
+    session_token: Optional[str] = Cookie(None),
+):
+    user_id = get_user_from_session(session_token) if session_token else None
+    effective_heads_chance = 50
+    max_allowed_flips = 1
+
+    if user_id:
+        progression = get_user_progression(user_id)
+        if not progression:
+            raise HTTPException(status_code=404, detail="User progression not found")
+
+        effective_heads_chance = progression["effective_heads_chance"]
+        max_allowed_flips = progression["owned_coins"]
+
+    if flip_count > max_allowed_flips:
+        raise HTTPException(
+            status_code=400,
+            detail=f"You can only flip up to {max_allowed_flips} coin(s) right now",
+        )
+
+    results = []
+    heads_probability = effective_heads_chance / 100
+    for _ in range(flip_count):
+        outcome = "Heads" if random.random() < heads_probability else "Tails"
+        results.append(outcome)
+
+    heads_count = sum(1 for outcome in results if outcome == "Heads")
+    tails_count = flip_count - heads_count
+    progression = None
+    if user_id:
+        progression = apply_flip_results(user_id, flip_count, heads_count, tails_count)
+
+    return {
+        "result": results[0],
+        "results": results,
+        "flip_count": flip_count,
+        "heads_count": heads_count,
+        "tails_count": tails_count,
+        "heads_total": progression["heads_total"] if progression else heads_count,
+        "tails_total": progression["tails_total"] if progression else tails_count,
+        "effective_heads_chance": effective_heads_chance,
+        "progression": progression,
+    }
 
 
 @app.post("/api/login")
 def login(data: LoginRequest):
     print(f"Login attempt for username: {data.username}")  # Add logging
-    
+
     user = login_user(data.username, data.password)
     print(f"Login result: {user}")  # Add logging
-    
+
     # Check if the result is an error dictionary
     if user and isinstance(user, dict):
         if "error" in user:
             print(f"Login error: {user['error']}")
             raise HTTPException(status_code=401, detail=user["error"])
-    
+
     if not user:
         print("No user found")
         raise HTTPException(status_code=401, detail="Invalid login")
-    
+
     # Create session
     try:
         session_token = create_session(user["user_id"])
@@ -103,17 +179,19 @@ def login(data: LoginRequest):
     except Exception as e:
         print(f"Session creation error: {e}")
         raise HTTPException(status_code=500, detail="Failed to create session")
-    
+
     # Create response with user data
-    response = JSONResponse(content={
-        "message": "Login successful", 
-        "user": {
-            "user_id": user["user_id"],
-            "username": user["username"],
-            "email": user["email"]
+    response = JSONResponse(
+        content={
+            "message": "Login successful",
+            "user": {
+                "user_id": user["user_id"],
+                "username": user["username"],
+                "email": user["email"],
+            },
         }
-    })
-    
+    )
+
     # Set cookie
     response.set_cookie(
         key="session_token",
@@ -123,38 +201,37 @@ def login(data: LoginRequest):
         expires=86400,
         samesite="lax",
         secure=False,  # Set to True in production
-        path="/"
+        path="/",
     )
-    
+
     print("Login successful, returning response")
     return response
+
 
 @app.post("/api/signup")
 def signup(data: SignupRequests):
 
     try:
         user_id = create_user(
-            username= data.username, 
-            password=data.password, 
-            email= data.email
+            username=data.username, password=data.password, email=data.email
         )
 
         return {"message": "User created successfully", "user_id": user_id}
-    
+
     except Exception as e:
-        #so user knows account is already made with credentials
+        # so user knows account is already made with credentials
         if "UNIQUE constraint failed" in str(e):
             raise HTTPException(
-                status_code=400,
-                detail="Username or email already exist"
+                status_code=400, detail="Username or email already exist"
             )
         raise HTTPException(status_code=500, detail=str(e))
-    
+
+
 @app.post("/api/logout")
 def logout(session_token: Optional[str] = Cookie(None)):
     if session_token:
         delete_session(session_token)
-    
+
     response = JSONResponse(content={"message": "Logged out successfully"})
     response.delete_cookie("session_token", path="/")
     return response
