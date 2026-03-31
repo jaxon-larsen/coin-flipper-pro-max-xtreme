@@ -1,5 +1,6 @@
 export type Progression = {
   user_id: number;
+  username:  string;
   flips: number;
   heads_currency: number;
   heads_boost: number;
@@ -16,8 +17,7 @@ export type FlipResponse = {
   flip_count: number;
   heads_count: number;
   tails_count: number;
-  heads_total: number;
-  tails_total: number;
+  heads_total: number;  tails_total: number;
   effective_heads_chance: number;
   progression?: Progression | null;
 };
