@@ -1,6 +1,6 @@
 export type Progression = {
   user_id: number;
-  username:  string;
+  username: string;
   flips: number;
   heads_currency: number;
   heads_boost: number;
@@ -17,7 +17,8 @@ export type FlipResponse = {
   flip_count: number;
   heads_count: number;
   tails_count: number;
-  heads_total: number;  tails_total: number;
+  heads_total: number;
+  tails_total: number;
   effective_heads_chance: number;
   progression?: Progression | null;
 };
@@ -37,7 +38,7 @@ let cachedShopConfig: typeof SHOP_ITEMS | null = null;
 
 export async function fetchShopConfig(): Promise<typeof SHOP_ITEMS> {
   if (cachedShopConfig) return cachedShopConfig;
-  
+
   try {
     const response = await fetch("/api/shop-config");
     if (!response.ok) throw new Error("Failed to fetch shop config");
@@ -62,7 +63,9 @@ export async function fetchProgression(): Promise<Progression> {
   return (await response.json()) as Progression;
 }
 
-export async function purchaseShopItem(item: keyof typeof SHOP_ITEMS): Promise<Progression> {
+export async function purchaseShopItem(
+  item: keyof typeof SHOP_ITEMS,
+): Promise<Progression> {
   const response = await fetch("/api/player/purchase", {
     method: "POST",
     credentials: "include",
@@ -97,7 +100,10 @@ export async function flipCoins(flipCount: number): Promise<FlipResponse> {
 async function readApiError(response: Response): Promise<string> {
   const fallbackMessage = "Request failed";
   try {
-    const data = (await response.json()) as { detail?: string; message?: string };
+    const data = (await response.json()) as {
+      detail?: string;
+      message?: string;
+    };
     return data.detail || data.message || fallbackMessage;
   } catch {
     return fallbackMessage;

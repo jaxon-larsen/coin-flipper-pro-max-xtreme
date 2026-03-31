@@ -1,6 +1,18 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
+type PasswordErrorItem = {
+  code?: string;
+  message?: string;
+};
+
+type PasswordValidationDetail = {
+  valid?: boolean;
+  message?: string;
+  errors?: PasswordErrorItem[];
+  min_length?: number;
+};
+
 function SignUp() {
   const navigate = useNavigate();
   const [username, setUsername] = useState("");
@@ -8,6 +20,7 @@ function SignUp() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
+  const [passwordErrors, setPasswordErrors] = useState<string[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const validateForm = () => {
@@ -20,10 +33,6 @@ function SignUp() {
       return "Please enter a valid email address";
     }
 
-    if (password.length < 8) {
-      return "Password must be at least 8 characters";
-    }
-
     if (password !== confirmPassword) {
       return "Passwords do not match";
     }
@@ -34,6 +43,7 @@ function SignUp() {
   const handleSignUp = async (e: React.SubmitEvent) => {
     e.preventDefault();
     setError("");
+    setPasswordErrors([]);
 
     const validationError = validateForm();
     if (validationError) {
@@ -62,10 +72,26 @@ function SignUp() {
       let message = "Unable to create account";
       try {
         const data = (await response.json()) as {
-          detail?: string;
+          detail?: string | PasswordValidationDetail;
           message?: string;
         };
-        message = data.detail || data.message || message;
+
+        if (typeof data.detail === "string") {
+          message = data.detail;
+        } else if (data.detail && typeof data.detail === "object") {
+          const detailMessage = data.detail.message || data.message;
+          const detailErrors = (data.detail.errors || [])
+            .map((item) => item.message)
+            .filter((item): item is string => Boolean(item));
+
+          if (detailErrors.length > 0) {
+            setPasswordErrors(detailErrors);
+          }
+
+          message = detailMessage || message;
+        } else {
+          message = data.message || message;
+        }
       } catch {
         // If backend does not return JSON, keep the fallback message.
       }
@@ -120,7 +146,6 @@ function SignUp() {
               placeholder="Create a password"
               autoComplete="new-password"
               required
-              minLength={8}
             />
           </div>
 
@@ -134,11 +159,17 @@ function SignUp() {
               placeholder="Confirm your password"
               autoComplete="new-password"
               required
-              minLength={8}
             />
           </div>
 
           {error && <p className="error">{error}</p>}
+          {passwordErrors.length > 0 && (
+            <div className="error">
+              {passwordErrors.map((item, index) => (
+                <p key={`${item}-${index}`}>{item}</p>
+              ))}
+            </div>
+          )}
 
           <button type="submit" disabled={isSubmitting}>
             {isSubmitting ? "Creating account..." : "Sign up"}

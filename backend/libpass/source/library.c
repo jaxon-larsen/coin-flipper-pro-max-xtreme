@@ -66,3 +66,29 @@ bool validate_password(const char *password, const int passlen) {
     }
     return valid;
 }
+
+int get_password_error_mask(void) {
+    int mask = 0;
+    for (int i = 0; i < NUMERRORS; i++) {
+        if (founderrors[i]) {
+            mask |= (1 << i);
+        }
+    }
+    return mask;
+}
+
+const char *get_password_error_message(const int error_code) {
+    if (error_code < 0 || error_code >= NUMERRORS) {
+        return "";
+    }
+
+    if (errormessages[error_code] == NULL) {
+        return "";
+    }
+
+    return errormessages[error_code];
+}
+
+int get_password_min_length(void) {
+    return mininputlength;
+}
