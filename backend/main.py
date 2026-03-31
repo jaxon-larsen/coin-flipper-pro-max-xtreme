@@ -80,7 +80,20 @@ def player_stats(session_token: Optional[str] = Cookie(None)):
     progression = get_user_progression(user_id)
     if not progression:
         raise HTTPException(status_code=404, detail="User progression not found")
+    
+    conn = get_conn()
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT username FROM Users WHERE user_id = ?",
+        (user_id,),
+    )
+    user_row = cursor.fetchone()
+    conn.close()
 
+    if not user_row:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    progression["username"] = user_row["username"]
     return progression
 
 

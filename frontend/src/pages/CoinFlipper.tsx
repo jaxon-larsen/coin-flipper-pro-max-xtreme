@@ -47,6 +47,7 @@ function CoinFlipper() {
   const [guestHeadsBoost, setGuestHeadsBoost] = useState(0);
   const [guestOwnedCoins, setGuestOwnedCoins] = useState(1);
   const [guestHeadsSpent, setGuestHeadsSpent] = useState(0);
+  const [username, setUsername] = useState<string | null>(null);
   const navigate = useNavigate();
 
   const getTotalsKey = useCallback(
@@ -114,6 +115,7 @@ function CoinFlipper() {
       setProgression(next);
       setIsAuthed(true);
       setCurrentUserId(next.user_id);
+      setUsername(next.username);
       window.localStorage.setItem(LAST_USER_ID_KEY, String(next.user_id));
       setDisplayHeadsTotal(next.heads_total);
       setDisplayTailsTotal(next.tails_total);
@@ -125,6 +127,7 @@ function CoinFlipper() {
     } catch {
       setProgression(null);
       setIsAuthed(false);
+      setUsername(null);
       const lastUserIdRaw = window.localStorage.getItem(LAST_USER_ID_KEY);
       const lastUserId = lastUserIdRaw ? Number(lastUserIdRaw) : null;
       const userTotals =
@@ -279,6 +282,7 @@ function CoinFlipper() {
     try {
       await logout();
       setIsAuthed(false);
+      setUsername(null);
       setCurrentUserId(null);
       setProgression(null);
       setError("");
@@ -316,6 +320,10 @@ function CoinFlipper() {
           className="app-logo"
         />
         <div className="header-login-wrapper">
+          {!isAuthed && username && (
+            <span className= "welcome-text">Welcome, {username}!</span>
+          )}
+
           {!isAuthed ? (
             <button className="login-button" onClick={handleLogin}>
               Login
