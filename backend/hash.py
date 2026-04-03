@@ -37,6 +37,9 @@ _pass.cleaninput.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p]
 _pass.validate_password.restype = ctypes.c_bool
 _pass.validate_password.argtypes = [ctypes.c_char_p,
     ctypes.c_int]
+_pass.get_errors.restype = ctypes.POINTER(ctypes.c_bool)
+_pass.get_messages.restype = ctypes.POINTER(ctypes.c_char_p)
+_error_messages = _pass.get_messages()
 # when checking passwords the salt needs to be set to the salt of the username that's being checked against
 # non-deterministic without salt
 def password_hash(password: str, set_salt: str = ""):
@@ -90,3 +93,11 @@ def validate(password:str):
     valid = _pass.validate_password(password.encode(), len(password))
     return valid
 
+def get_errors():
+    error_messages = []
+    errors = _pass.get_errors()
+    for i in range(4):
+        if errors[i]:
+            error_messages.append(_error_messages[i].decode())
+    final_error_message = "\n".join(error_messages)
+    return final_error_message

@@ -10,7 +10,7 @@ from pydantic import BaseModel, EmailStr
 
 from database import create_database, get_conn
 from User_Services import create_user, get_user, login_user
-from hash import validate
+from hash import validate, get_errors
 from Auth_Services import (
     create_session,
     validate_session,
@@ -210,7 +210,7 @@ def login(data: LoginRequest):
 @app.post("/api/signup")
 def signup(data: SignupRequests):
     if not validate(data.password):
-        raise HTTPException(status_code=400)
+        raise HTTPException(status_code=400, detail=get_errors())
     try:
         user_id = create_user(
             username=data.username, password=data.password, email=data.email

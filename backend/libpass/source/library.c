@@ -8,25 +8,24 @@
 #define XSTR(x) STR(x)
 int mininputlength = MININPUTLEN;
 int maxinputlength = 1024;
-bool founderrors[NUMERRORS] = {false};
-char *errormessages[NUMERRORS] = {
+static bool founderrors[NUMERRORS] = {false};
+static char *errormessages[NUMERRORS] = {
     [CAPITALILLETTER] = "Password requires a capital letter.",
     [NUMBER] = "Password requires a number.",
     [SPECIALCHARACTER] = "Password requires a special character.",
     [MININPUTLENGTH] = "Password must be at least "XSTR(MININPUTLEN)" characters long."
 };
 
-void cleaninput(const char *input, const int length, char **result) {
+void cleaninput(const char *input, const int length, char *result) {
     if (length<maxinputlength) {
-        *result = calloc(length, 1);
         int k = 0;
         for (int i = 0; i<length; i++) {
             if (isalnum(input[i])!=0|| contains_valid_special_char(input[i])!=0) {
-                (*result)[k] = input[i];
+                result[k] = input[i];
                 k++;
             }
         }
-        (*result)[k] = 0;
+        result[k] = 0;
     }
 }
 
@@ -65,4 +64,12 @@ bool validate_password(const char *password, const int passlen) {
         founderrors[SPECIALCHARACTER] = true;
     }
     return valid;
+}
+
+bool *get_errors(void) {
+    return founderrors;
+}
+
+char **get_messages(void) {
+    return errormessages;
 }
