@@ -10,6 +10,8 @@ typedef enum {
     NUMERRORS
 } passerrors;
 
+typedef struct {bool valid; bool errors[NUMERRORS]; passerrors numerrors;} validate;
+
 static bool contains_valid_special_char(const char input) {
     if (
     input == '!'

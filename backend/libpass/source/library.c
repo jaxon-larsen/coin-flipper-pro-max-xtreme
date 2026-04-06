@@ -6,9 +6,9 @@
 #define MININPUTLEN 14
 #define STR(x) #x
 #define XSTR(x) STR(x)
-int mininputlength = MININPUTLEN;
-int maxinputlength = 1024;
-static bool founderrors[NUMERRORS] = {false};
+static int mininputlength = MININPUTLEN;
+static int maxinputlength = 1024;
+
 static char *errormessages[NUMERRORS] = {
     [CAPITALILLETTER] = "Password requires a capital letter.",
     [NUMBER] = "Password requires a number.",
@@ -29,16 +29,21 @@ void cleaninput(const char *input, const int length, char *result) {
     }
 }
 
-bool validate_password(const char *password, const int passlen) {
-    memset(founderrors, false, NUMERRORS*sizeof(bool));
+validate validate_password(const char *password, const int passlen) {
+    validate new_valid = {};
+    new_valid.valid = false;
+    new_valid.errors[CAPITALILLETTER] = false;
+    new_valid.errors[NUMBER] = false;
+    new_valid.errors[SPECIALCHARACTER] = false;
+    new_valid.errors[MININPUTLENGTH] = false;
+    new_valid.numerrors = 0;
     bool capital = false;
     bool number = false;
     bool specchar = false;
-    bool valid = true;
-
     if (passlen < mininputlength) {
-        founderrors[MININPUTLENGTH] = true;
-        valid = false;
+        new_valid.errors[MININPUTLENGTH] = true;
+        new_valid.valid = false;
+        new_valid.numerrors++;
     }
     for (int i = 0; i<passlen; i++) {
         if (isupper(password[i])) {
@@ -52,24 +57,33 @@ bool validate_password(const char *password, const int passlen) {
         }
     }
     if (capital == false) {
-        valid = false;
-        founderrors[CAPITALILLETTER] = true;
+        new_valid.valid = false;
+        new_valid.errors[CAPITALILLETTER] = true;
+        new_valid.numerrors++;
+
     }
     if (number == false) {
-        valid = false;
-        founderrors[NUMBER] = true;
+        new_valid.valid = false;
+        new_valid.errors[NUMBER] = true;
+        new_valid.numerrors++;
+
     }
     if (specchar == false) {
-        valid = false;
-        founderrors[SPECIALCHARACTER] = true;
+        new_valid.valid = false;
+        new_valid.errors[SPECIALCHARACTER] = true;
+        new_valid.numerrors++;
     }
-    return valid;
-}
-
-bool *get_errors(void) {
-    return founderrors;
+    return new_valid;
 }
 
 char **get_messages(void) {
     return errormessages;
+}
+
+int min_input_len(void) {
+    return mininputlength;
+}
+
+int numerrors(void) {
+    return NUMERRORS;
 }
