@@ -34,18 +34,9 @@ else:
 
 _pass.cleaninput.restype = None
 _pass.cleaninput.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p]
-_pass.numerrors.restype = ctypes.c_int
-_pass.min_input_len.restype = ctypes.c_int
-NUMERRORS = _pass.numerrors()
-class _validate(ctypes.Structure):
-    _fields_ = [("valid", ctypes.c_bool),
-                ("errors", ctypes.c_bool*NUMERRORS),
-                ("numerrors", ctypes.c_int)]
-_pass.validate_password.restype = _validate
+_pass.validate_password.restype = ctypes.c_bool
 _pass.validate_password.argtypes = [ctypes.c_char_p,
     ctypes.c_int]
-_pass.get_messages.restype = ctypes.POINTER(ctypes.c_char_p)
-_error_messages = _pass.get_messages()
 # when checking passwords the salt needs to be set to the salt of the username that's being checked against
 # non-deterministic without salt
 def password_hash(password: str, set_salt: str = ""):
@@ -97,12 +88,5 @@ def clean_input(dirtyinput:str):
 def validate(password:str):
     password = clean_input(password)
     valid = _pass.validate_password(password.encode(), len(password))
-    error_messages = []
-    for i in range(NUMERRORS):
-        if valid.errors[i]:
-            error_messages.append(_error_messages[i])
-    return valid.valid, error_messages
+    return valid
 
-def get_min_input_len():
-    min_input_len = _pass.min_input_len()
-    return min_input_len

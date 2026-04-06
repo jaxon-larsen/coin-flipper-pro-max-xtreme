@@ -10,7 +10,7 @@ from pydantic import BaseModel, EmailStr
 
 from database import create_database, get_conn
 from User_Services import create_user, get_user, login_user
-from hash import validate, get_errors
+from hash import validate
 from Auth_Services import (
     create_session,
     validate_session,
@@ -23,6 +23,7 @@ from Game_Services import (
     apply_flip_results,
     apply_purchase,
     get_user_progression,
+    SHOP_ITEMS,
 )
 
 import random
@@ -80,6 +81,19 @@ def player_stats(session_token: Optional[str] = Cookie(None)):
     if not progression:
         raise HTTPException(status_code=404, detail="User progression not found")
 
+    conn = get_conn()
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT username FROM Users WHERE user_id = ?",
+        (user_id,),
+    )
+    user_row = cursor.fetchone()
+    conn.close()
+
+    if not user_row:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    progression["username"] = user_row["username"]
     return progression
 
 
@@ -104,6 +118,11 @@ def purchase_item(data: PurchaseRequest, session_token: Optional[str] = Cookie(N
         "item": data.item,
         "progression": progression,
     }
+
+
+@app.get("/api/shop-config")
+def shop_config():
+    return {"items": SHOP_ITEMS}
 
 
 @app.get("/api/flip")
@@ -210,7 +229,7 @@ def login(data: LoginRequest):
 @app.post("/api/signup")
 def signup(data: SignupRequests):
     if not validate(data.password):
-        raise HTTPException(status_code=400, detail=get_errors())
+        raise HTTPException(status_code=400)
     try:
         user_id = create_user(
             username=data.username, password=data.password, email=data.email

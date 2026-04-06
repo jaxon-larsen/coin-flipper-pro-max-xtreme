@@ -91,10 +91,10 @@ def login_user(username, password):
 def get_user_stats(username):
     conn = get_conn()
     cursor = conn.cursor()
-    hashed_username = blake_hash(username)
+    cleaned_username = clean_input(username)
     cursor.execute(
         "SELECT User_stats.flips, User_stats.coins FROM user_stats JOIN Users ON User_stats.user_id = Users.user_id WHERE username = ?",
-        (hashed_username,),
+        (cleaned_username,),
     )
     stats = cursor.fetchone()
     conn.close()

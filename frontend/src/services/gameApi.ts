@@ -1,5 +1,6 @@
 export type Progression = {
   user_id: number;
+  username: string;
   flips: number;
   heads_currency: number;
   heads_boost: number;
@@ -8,7 +9,6 @@ export type Progression = {
   tails_total: number;
   base_heads_chance: number;
   effective_heads_chance: number;
-  max_multi_flip: number;
 };
 
 export type FlipResponse = {
@@ -34,6 +34,22 @@ export const SHOP_ITEMS = {
   },
 } as const;
 
+let cachedShopConfig: typeof SHOP_ITEMS | null = null;
+
+export async function fetchShopConfig(): Promise<typeof SHOP_ITEMS> {
+  if (cachedShopConfig) return cachedShopConfig;
+
+  try {
+    const response = await fetch("/api/shop-config");
+    if (!response.ok) throw new Error("Failed to fetch shop config");
+    const data = (await response.json()) as { items: typeof SHOP_ITEMS };
+    cachedShopConfig = data.items;
+    return cachedShopConfig;
+  } catch {
+    return SHOP_ITEMS;
+  }
+}
+
 export async function fetchProgression(): Promise<Progression> {
   const response = await fetch("/api/player/stats", {
     credentials: "include",
@@ -47,7 +63,9 @@ export async function fetchProgression(): Promise<Progression> {
   return (await response.json()) as Progression;
 }
 
-export async function purchaseShopItem(item: keyof typeof SHOP_ITEMS): Promise<Progression> {
+export async function purchaseShopItem(
+  item: keyof typeof SHOP_ITEMS,
+): Promise<Progression> {
   const response = await fetch("/api/player/purchase", {
     method: "POST",
     credentials: "include",
@@ -82,9 +100,24 @@ export async function flipCoins(flipCount: number): Promise<FlipResponse> {
 async function readApiError(response: Response): Promise<string> {
   const fallbackMessage = "Request failed";
   try {
-    const data = (await response.json()) as { detail?: string; message?: string };
+    const data = (await response.json()) as {
+      detail?: string;
+      message?: string;
+    };
     return data.detail || data.message || fallbackMessage;
   } catch {
     return fallbackMessage;
+  }
+}
+
+export async function logout(): Promise<void> {
+  const response = await fetch("/api/logout", {
+    method: "POST",
+    credentials: "include",
+  });
+
+  if (!response.ok) {
+    const error = await readApiError(response);
+    throw new Error(error);
   }
 }
