@@ -228,8 +228,10 @@ def login(data: LoginRequest):
 
 @app.post("/api/signup")
 def signup(data: SignupRequests):
-    if not validate(data.password):
-        raise HTTPException(status_code=400)
+    valid, errors = validate(data.password)
+    if not valid:
+        raise HTTPException(status_code=400, detail="\n".join(errors))
+
     try:
         user_id = create_user(
             username=data.username, password=data.password, email=data.email

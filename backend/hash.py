@@ -100,7 +100,7 @@ def validate(password:str):
     error_messages = []
     for i in range(NUMERRORS):
         if valid.errors[i]:
-            error_messages.append(_error_messages[i])
+            error_messages.append(_error_messages[i].decode())
     return valid.valid, error_messages
 
 def get_min_input_len():
