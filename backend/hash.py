@@ -106,6 +106,3 @@ def validate(password:str):
 def get_min_input_len():
     min_input_len = _pass.min_input_len()
     return min_input_len
-
-valid, errors = validate("AidanLunt12$$$")
-print(valid)
