@@ -31,7 +31,7 @@ void cleaninput(const char *input, const int length, char *result) {
 
 validate validate_password(const char *password, const int passlen) {
     validate new_valid = {};
-    new_valid.valid = false;
+    new_valid.valid = true;
     new_valid.errors[CAPITALILLETTER] = false;
     new_valid.errors[NUMBER] = false;
     new_valid.errors[SPECIALCHARACTER] = false;
