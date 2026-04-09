@@ -48,6 +48,7 @@ def create_database():
         user_id INTEGER PRIMARY KEY,
         flips INTEGER DEFAULT 0,
         coins INTEGER DEFAULT 0,
+        tails_currency INTEGER DEFAULT 0,
         FOREIGN KEY(user_id) REFERENCES Users(user_id)
     );"""
     )
@@ -74,6 +75,31 @@ def create_database():
     if "tails_total" not in user_stats_columns:
         cur.execute(
             "ALTER TABLE User_stats ADD COLUMN tails_total INTEGER NOT NULL DEFAULT 0"
+        )
+
+    if "selected_heads_chance" not in user_stats_columns:
+        cur.execute(
+            "ALTER TABLE User_stats ADD COLUMN selected_heads_chance INTEGER NOT NULL DEFAULT 50"
+        )
+
+    if "slider_wiggle_purchases" not in user_stats_columns:
+        cur.execute(
+            "ALTER TABLE User_stats ADD COLUMN slider_wiggle_purchases INTEGER NOT NULL DEFAULT 0"
+        )
+
+    if "flip_multiplier_purchases" not in user_stats_columns:
+        cur.execute(
+            "ALTER TABLE User_stats ADD COLUMN flip_multiplier_purchases INTEGER NOT NULL DEFAULT 0"
+        )
+
+    if "extra_coin_purchases" not in user_stats_columns:
+        cur.execute(
+            "ALTER TABLE User_stats ADD COLUMN extra_coin_purchases INTEGER NOT NULL DEFAULT 0"
+        )
+
+    if "tails_currency" not in user_stats_columns:
+        cur.execute(
+            "ALTER TABLE User_stats ADD COLUMN tails_currency INTEGER NOT NULL DEFAULT 0"
         )
 
     conn.commit()

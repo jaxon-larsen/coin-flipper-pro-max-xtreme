@@ -1,14 +1,31 @@
+export type ShopItemConfig = {
+  label: string;
+  base_cost_heads: number;
+  base_cost_tails: number;
+  price_growth: number;
+  effect: string;
+};
+
 export type Progression = {
   user_id: number;
   username: string;
   flips: number;
   heads_currency: number;
+  tails_currency: number;
   heads_boost: number;
   owned_coins: number;
   heads_total: number;
   tails_total: number;
   base_heads_chance: number;
+  selected_heads_chance: number;
   effective_heads_chance: number;
+  slider_min_heads_chance: number;
+  slider_max_heads_chance: number;
+  probability_slider_unlocked: boolean;
+  slider_wiggle_purchases: number;
+  flip_multiplier_purchases: number;
+  extra_coin_purchases: number;
+  flip_currency_multiplier: number;
 };
 
 export type FlipResponse = {
@@ -24,17 +41,46 @@ export type FlipResponse = {
 };
 
 export const SHOP_ITEMS = {
-  heads_boost: {
-    label: "Permanent Heads Boost (+2%)",
-    cost: 5,
+  probability_wiggle: {
+    label: "Probability Wiggle Room",
+    base_cost_heads: 2,
+    base_cost_tails: 2,
+    price_growth: 1.25,
+    effect: "slider_wiggle",
+  },
+  flip_multiplier: {
+    label: "Flip Multiplier",
+    base_cost_heads: 0,
+    base_cost_tails: 4,
+    price_growth: 1.2,
+    effect: "flip_multiplier",
   },
   extra_coin: {
-    label: "Extra Coin (+1 owned coin)",
-    cost: 12,
+    label: "Extra Coin",
+    base_cost_heads: 12,
+    base_cost_tails: 0,
+    price_growth: 1.15,
+    effect: "extra_coin",
   },
-} as const;
+} as const satisfies Record<string, ShopItemConfig>;
 
 let cachedShopConfig: typeof SHOP_ITEMS | null = null;
+
+export function getShopItemCost(
+  item: keyof typeof SHOP_ITEMS,
+  purchaseCount: number,
+): { heads: number; tails: number } {
+  const config = SHOP_ITEMS[item];
+  const scale = Math.pow(config.price_growth, Math.max(0, purchaseCount));
+  return {
+    heads: config.base_cost_heads
+      ? Math.ceil(config.base_cost_heads * scale)
+      : 0,
+    tails: config.base_cost_tails
+      ? Math.ceil(config.base_cost_tails * scale)
+      : 0,
+  };
+}
 
 export async function fetchShopConfig(): Promise<typeof SHOP_ITEMS> {
   if (cachedShopConfig) return cachedShopConfig;
@@ -73,6 +119,27 @@ export async function purchaseShopItem(
       "Content-Type": "application/json",
     },
     body: JSON.stringify({ item }),
+  });
+
+  if (!response.ok) {
+    const error = await readApiError(response);
+    throw new Error(error);
+  }
+
+  const payload = (await response.json()) as { progression: Progression };
+  return payload.progression;
+}
+
+export async function updateProbabilitySetting(
+  selectedHeadsChance: number,
+): Promise<Progression> {
+  const response = await fetch("/api/player/probability", {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ selected_heads_chance: selectedHeadsChance }),
   });
 
   if (!response.ok) {

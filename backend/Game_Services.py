@@ -1,33 +1,97 @@
-from typing import Dict, Optional
+from __future__ import annotations
+
+import math
+from typing import Optional, TypedDict
 
 from database import get_conn
 
 BASE_HEADS_CHANCE = 50
+SLIDER_STEP_PERCENT = 5
 MAX_HEADS_CHANCE = 95
 
 
-SHOP_ITEMS = {
-    "heads_boost": {
-        "cost": 5,
-        "boost": 2,
+class ShopItemConfig(TypedDict):
+    label: str
+    base_cost_heads: int
+    base_cost_tails: int
+    price_growth: float
+    effect: str
+
+
+SHOP_ITEMS: dict[str, ShopItemConfig] = {
+    "probability_wiggle": {
+        "label": "Probability Wiggle Room",
+        "base_cost_heads": 2,
+        "base_cost_tails": 2,
+        "price_growth": 1.25,
+        "effect": "slider_wiggle",
+    },
+    "flip_multiplier": {
+        "label": "Flip Multiplier",
+        "base_cost_heads": 0,
+        "base_cost_tails": 4,
+        "price_growth": 1.2,
+        "effect": "flip_multiplier",
     },
     "extra_coin": {
-        "cost": 12,
-        "owned_coin_delta": 1,
+        "label": "Extra Coin",
+        "base_cost_heads": 12,
+        "base_cost_tails": 0,
+        "price_growth": 1.15,
+        "effect": "extra_coin",
     },
 }
 
+ITEM_PURCHASE_COLUMNS = {
+    "probability_wiggle": "slider_wiggle_purchases",
+    "flip_multiplier": "flip_multiplier_purchases",
+    "extra_coin": "extra_coin_purchases",
+}
 
-def get_effective_heads_chance(heads_boost: int) -> int:
-    return min(MAX_HEADS_CHANCE, BASE_HEADS_CHANCE + max(0, heads_boost))
+
+def get_slider_bounds(wiggle_purchases: int) -> tuple[int, int]:
+    wiggle_amount = max(0, wiggle_purchases) * SLIDER_STEP_PERCENT
+    return max(0, BASE_HEADS_CHANCE - wiggle_amount), min(
+        100, BASE_HEADS_CHANCE + wiggle_amount
+    )
 
 
-def get_user_progression(user_id: int) -> Optional[Dict[str, int]]:
+def get_effective_heads_chance(selected_heads_chance: int) -> int:
+    return max(0, min(100, selected_heads_chance))
+
+
+def get_flip_currency_multiplier(flip_multiplier_purchases: int) -> float:
+    return round(1 + (max(0, flip_multiplier_purchases) * 0.1), 1)
+
+
+def get_item_cost(item_config: ShopItemConfig, purchase_count: int) -> tuple[int, int]:
+    growth = item_config["price_growth"]
+    base_heads = item_config["base_cost_heads"]
+    base_tails = item_config["base_cost_tails"]
+
+    scale = growth ** max(0, purchase_count)
+    heads_cost = int(math.ceil(base_heads * scale)) if base_heads else 0
+    tails_cost = int(math.ceil(base_tails * scale)) if base_tails else 0
+    return heads_cost, tails_cost
+
+
+def get_user_progression(user_id: int) -> Optional[dict[str, object]]:
     conn = get_conn()
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT flips, coins, heads_boost, owned_coins, heads_total, tails_total
+        SELECT
+            flips,
+            coins,
+            tails_currency,
+            heads_boost,
+            owned_coins,
+            heads_total,
+            tails_total,
+            selected_heads_chance,
+            slider_wiggle_purchases,
+            flip_multiplier_purchases,
+            extra_coin_purchases
         FROM User_stats
         WHERE user_id = ?
         """,
@@ -39,30 +103,45 @@ def get_user_progression(user_id: int) -> Optional[Dict[str, int]]:
     if not row:
         return None
 
-    heads_boost = int(row["heads_boost"] or 0)
+    selected_heads_chance = int(row["selected_heads_chance"] or BASE_HEADS_CHANCE)
+    slider_wiggle_purchases = int(row["slider_wiggle_purchases"] or 0)
+    flip_multiplier_purchases = int(row["flip_multiplier_purchases"] or 0)
+    extra_coin_purchases = int(row["extra_coin_purchases"] or 0)
+    slider_min_heads_chance, slider_max_heads_chance = get_slider_bounds(
+        slider_wiggle_purchases
+    )
+
     return {
         "user_id": user_id,
         "flips": int(row["flips"] or 0),
-        "heads_currency": int(row["coins"] or 0),
-        "heads_boost": heads_boost,
+        "heads_currency": round(float(row["coins"] or 0), 2),
+        "tails_currency": round(float(row["tails_currency"] or 0), 2),
+        "heads_boost": int(row["heads_boost"] or 0),
         "owned_coins": int(row["owned_coins"] or 1),
         "heads_total": int(row["heads_total"] or 0),
         "tails_total": int(row["tails_total"] or 0),
         "base_heads_chance": BASE_HEADS_CHANCE,
-        "effective_heads_chance": get_effective_heads_chance(heads_boost),
+        "selected_heads_chance": selected_heads_chance,
+        "effective_heads_chance": get_effective_heads_chance(selected_heads_chance),
+        "slider_min_heads_chance": slider_min_heads_chance,
+        "slider_max_heads_chance": slider_max_heads_chance,
+        "probability_slider_unlocked": slider_wiggle_purchases > 0,
+        "slider_wiggle_purchases": slider_wiggle_purchases,
+        "flip_multiplier_purchases": flip_multiplier_purchases,
+        "extra_coin_purchases": extra_coin_purchases,
+        "flip_currency_multiplier": get_flip_currency_multiplier(
+            flip_multiplier_purchases
+        ),
     }
 
 
-def apply_purchase(user_id: int, item: str) -> Optional[Dict[str, int]]:
-    item_config = SHOP_ITEMS.get(item)
-    if not item_config:
-        raise ValueError("Unknown shop item")
-
+def set_selected_heads_chance(
+    user_id: int, selected_heads_chance: int
+) -> Optional[dict[str, object]]:
     conn = get_conn()
     cursor = conn.cursor()
-
     cursor.execute(
-        "SELECT coins, heads_boost, owned_coins FROM User_stats WHERE user_id = ?",
+        "SELECT slider_wiggle_purchases FROM User_stats WHERE user_id = ?",
         (user_id,),
     )
     row = cursor.fetchone()
@@ -71,25 +150,117 @@ def apply_purchase(user_id: int, item: str) -> Optional[Dict[str, int]]:
         conn.close()
         return None
 
-    current_currency = int(row["coins"] or 0)
-    cost = int(item_config["cost"])
-    if current_currency < cost:
-        conn.close()
-        raise PermissionError("Insufficient heads currency")
-
-    new_currency = current_currency - cost
-    new_heads_boost = int(row["heads_boost"] or 0) + int(item_config.get("boost", 0))
-    new_owned_coins = int(row["owned_coins"] or 1) + int(
-        item_config.get("owned_coin_delta", 0)
+    slider_wiggle_purchases = int(row["slider_wiggle_purchases"] or 0)
+    slider_min_heads_chance, slider_max_heads_chance = get_slider_bounds(
+        slider_wiggle_purchases
     )
+    if (
+        selected_heads_chance < slider_min_heads_chance
+        or selected_heads_chance > slider_max_heads_chance
+    ):
+        conn.close()
+        raise ValueError("Selected chance is outside the unlocked slider range")
 
     cursor.execute(
         """
         UPDATE User_stats
-        SET coins = ?, heads_boost = ?, owned_coins = ?
+        SET selected_heads_chance = ?
         WHERE user_id = ?
         """,
-        (new_currency, new_heads_boost, new_owned_coins, user_id),
+        (selected_heads_chance, user_id),
+    )
+    conn.commit()
+    conn.close()
+    return get_user_progression(user_id)
+
+
+def apply_purchase(user_id: int, item: str) -> Optional[dict[str, object]]:
+    item_config = SHOP_ITEMS.get(item)
+    if not item_config:
+        raise ValueError("Unknown shop item")
+
+    purchase_column = ITEM_PURCHASE_COLUMNS[item]
+    conn = get_conn()
+    cursor = conn.cursor()
+
+    cursor.execute(
+        """
+        SELECT
+            coins,
+            tails_currency,
+            owned_coins,
+            selected_heads_chance,
+            slider_wiggle_purchases,
+            flip_multiplier_purchases,
+            extra_coin_purchases
+        FROM User_stats
+        WHERE user_id = ?
+        """,
+        (user_id,),
+    )
+    row = cursor.fetchone()
+
+    if not row:
+        conn.close()
+        return None
+
+    current_heads_currency = float(row["coins"] or 0)
+    current_tails_currency = float(row["tails_currency"] or 0)
+    current_selected_heads_chance = int(
+        row["selected_heads_chance"] or BASE_HEADS_CHANCE
+    )
+    current_purchase_count = int(row[purchase_column] or 0)
+    heads_cost, tails_cost = get_item_cost(item_config, current_purchase_count)
+
+    if current_heads_currency < heads_cost or current_tails_currency < tails_cost:
+        conn.close()
+        raise PermissionError("Insufficient currency")
+
+    new_heads_currency = round(current_heads_currency - heads_cost, 2)
+    new_tails_currency = round(current_tails_currency - tails_cost, 2)
+    new_owned_coins = int(row["owned_coins"] or 1)
+    new_selected_heads_chance = current_selected_heads_chance
+    slider_wiggle_purchases = int(row["slider_wiggle_purchases"] or 0)
+    flip_multiplier_purchases = int(row["flip_multiplier_purchases"] or 0)
+    extra_coin_purchases = int(row["extra_coin_purchases"] or 0)
+
+    if item == "probability_wiggle":
+        slider_wiggle_purchases += 1
+        slider_min_heads_chance, slider_max_heads_chance = get_slider_bounds(
+            slider_wiggle_purchases
+        )
+        new_selected_heads_chance = max(
+            slider_min_heads_chance,
+            min(new_selected_heads_chance, slider_max_heads_chance),
+        )
+    elif item == "flip_multiplier":
+        flip_multiplier_purchases += 1
+    elif item == "extra_coin":
+        extra_coin_purchases += 1
+        new_owned_coins += 1
+
+    cursor.execute(
+        """
+        UPDATE User_stats
+        SET coins = ?,
+            tails_currency = ?,
+            selected_heads_chance = ?,
+            slider_wiggle_purchases = ?,
+            flip_multiplier_purchases = ?,
+            extra_coin_purchases = ?,
+            owned_coins = ?
+        WHERE user_id = ?
+        """,
+        (
+            new_heads_currency,
+            new_tails_currency,
+            new_selected_heads_chance,
+            slider_wiggle_purchases,
+            flip_multiplier_purchases,
+            extra_coin_purchases,
+            new_owned_coins,
+            user_id,
+        ),
     )
     conn.commit()
     conn.close()
@@ -99,11 +270,15 @@ def apply_purchase(user_id: int, item: str) -> Optional[Dict[str, int]]:
 
 def apply_flip_results(
     user_id: int, requested_flips: int, heads_count: int, tails_count: int
-) -> Optional[Dict[str, int]]:
+) -> Optional[dict[str, object]]:
     conn = get_conn()
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT flips, coins, heads_total, tails_total FROM User_stats WHERE user_id = ?",
+        """
+        SELECT flips, coins, tails_currency, heads_total, tails_total, flip_multiplier_purchases
+        FROM User_stats
+        WHERE user_id = ?
+        """,
         (user_id,),
     )
     row = cursor.fetchone()
@@ -112,20 +287,31 @@ def apply_flip_results(
         conn.close()
         return None
 
+    flip_multiplier = get_flip_currency_multiplier(
+        int(row["flip_multiplier_purchases"] or 0)
+    )
     updated_flips = int(row["flips"] or 0) + requested_flips
-    updated_currency = int(row["coins"] or 0) + heads_count
+    updated_heads_currency = round(
+        float(row["coins"] or 0) + (heads_count * flip_multiplier),
+        2,
+    )
+    updated_tails_currency = round(
+        float(row["tails_currency"] or 0) + (tails_count * flip_multiplier),
+        2,
+    )
     updated_heads_total = int(row["heads_total"] or 0) + heads_count
     updated_tails_total = int(row["tails_total"] or 0) + tails_count
 
     cursor.execute(
         """
         UPDATE User_stats
-        SET flips = ?, coins = ?, heads_total = ?, tails_total = ?
+        SET flips = ?, coins = ?, tails_currency = ?, heads_total = ?, tails_total = ?
         WHERE user_id = ?
         """,
         (
             updated_flips,
-            updated_currency,
+            updated_heads_currency,
+            updated_tails_currency,
             updated_heads_total,
             updated_tails_total,
             user_id,

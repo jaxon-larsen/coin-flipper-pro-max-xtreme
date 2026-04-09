@@ -23,6 +23,7 @@ from Game_Services import (
     apply_flip_results,
     apply_purchase,
     get_user_progression,
+    set_selected_heads_chance,
     SHOP_ITEMS,
 )
 
@@ -42,6 +43,10 @@ class SignupRequests(BaseModel):
 
 class PurchaseRequest(BaseModel):
     item: str
+
+
+class ProbabilityRequest(BaseModel):
+    selected_heads_chance: int
 
 
 class UserResponse(BaseModel):
@@ -71,6 +76,41 @@ app.add_middleware(
 )
 
 
+def require_progression_float(progression: dict, key: str) -> float:
+    value = progression.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise HTTPException(status_code=500, detail=f"Invalid progression field: {key}")
+    return float(value)
+
+
+def require_progression_int(progression: dict, key: str) -> int:
+    value = progression.get(key)
+    if isinstance(value, bool):
+        raise HTTPException(status_code=500, detail=f"Invalid progression field: {key}")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    raise HTTPException(status_code=500, detail=f"Invalid progression field: {key}")
+
+
+def attach_username_to_progression(progression: dict) -> dict:
+    conn = get_conn()
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT username FROM Users WHERE user_id = ?",
+        (progression["user_id"],),
+    )
+    user_row = cursor.fetchone()
+    conn.close()
+
+    if not user_row:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    progression["username"] = user_row["username"]
+    return progression
+
+
 @app.get("/api/player/stats")
 def player_stats(session_token: Optional[str] = Cookie(None)):
     user_id = get_user_from_session(session_token) if session_token else None
@@ -81,20 +121,7 @@ def player_stats(session_token: Optional[str] = Cookie(None)):
     if not progression:
         raise HTTPException(status_code=404, detail="User progression not found")
 
-    conn = get_conn()
-    cursor = conn.cursor()
-    cursor.execute(
-        "SELECT username FROM Users WHERE user_id = ?",
-        (user_id,),
-    )
-    user_row = cursor.fetchone()
-    conn.close()
-
-    if not user_row:
-        raise HTTPException(status_code=404, detail="User not found")
-
-    progression["username"] = user_row["username"]
-    return progression
+    return attach_username_to_progression(progression)
 
 
 @app.post("/api/player/purchase")
@@ -116,7 +143,29 @@ def purchase_item(data: PurchaseRequest, session_token: Optional[str] = Cookie(N
     return {
         "message": "Purchase successful",
         "item": data.item,
-        "progression": progression,
+        "progression": attach_username_to_progression(progression),
+    }
+
+
+@app.post("/api/player/probability")
+def update_probability(
+    data: ProbabilityRequest, session_token: Optional[str] = Cookie(None)
+):
+    user_id = get_user_from_session(session_token) if session_token else None
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Authentication required")
+
+    try:
+        progression = set_selected_heads_chance(user_id, data.selected_heads_chance)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if not progression:
+        raise HTTPException(status_code=404, detail="User progression not found")
+
+    return {
+        "message": "Probability updated",
+        "progression": attach_username_to_progression(progression),
     }
 
 
@@ -131,7 +180,7 @@ def flip_coin(
     session_token: Optional[str] = Cookie(None),
 ):
     user_id = get_user_from_session(session_token) if session_token else None
-    effective_heads_chance = 50
+    effective_heads_chance = 50.0
     max_allowed_flips = 1
 
     if user_id:
@@ -139,8 +188,10 @@ def flip_coin(
         if not progression:
             raise HTTPException(status_code=404, detail="User progression not found")
 
-        effective_heads_chance = progression["effective_heads_chance"]
-        max_allowed_flips = progression["owned_coins"]
+        effective_heads_chance = require_progression_float(
+            progression, "effective_heads_chance"
+        )
+        max_allowed_flips = require_progression_int(progression, "owned_coins")
 
     if flip_count > max_allowed_flips:
         raise HTTPException(
@@ -159,6 +210,8 @@ def flip_coin(
     progression = None
     if user_id:
         progression = apply_flip_results(user_id, flip_count, heads_count, tails_count)
+        if progression:
+            progression = attach_username_to_progression(progression)
 
     return {
         "result": results[0],

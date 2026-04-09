@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type CSSProperties,
+} from "react";
 import { useNavigate } from "react-router-dom";
 import headsImg from "../assets/heads.png";
 import tailsImg from "../assets/tails.png";
@@ -7,13 +15,17 @@ import logoImg from "../assets/cfpmx_logo.png";
 import {
   fetchProgression,
   flipCoins,
-  purchaseShopItem,
+  getShopItemCost,
   logout,
+  purchaseShopItem,
   SHOP_ITEMS,
+  updateProbabilitySetting,
   type Progression,
 } from "../services/gameApi";
 
 const FLIP_ANIMATION_MS = 1000;
+const DEFAULT_COIN_SIZE = 88;
+const MIN_COIN_SIZE = 40;
 const GUEST_TOTALS_KEY = "cfpmx_totals_guest";
 const GUEST_PROGRESSION_KEY = "cfpmx_progress_guest";
 const USER_TOTALS_PREFIX = "cfpmx_totals_user_";
@@ -25,18 +37,65 @@ type StoredTotals = {
 };
 
 type GuestProgression = {
-  headsBoost: number;
+  headsCurrency: number;
+  tailsCurrency: number;
   ownedCoins: number;
-  headsSpent: number;
+  selectedHeadsChance: number;
+  sliderWigglePurchases: number;
+  flipMultiplierPurchases: number;
+  extraCoinPurchases: number;
 };
 
+type LastCurrencyGain = {
+  heads: number;
+  tails: number;
+  multiplier: number;
+};
+
+const DEFAULT_GUEST_PROGRESSION: GuestProgression = {
+  headsCurrency: 0,
+  tailsCurrency: 0,
+  ownedCoins: 1,
+  selectedHeadsChance: 50,
+  sliderWigglePurchases: 0,
+  flipMultiplierPurchases: 0,
+  extraCoinPurchases: 0,
+};
+
+function clamp(value: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function roundTo(value: number, decimals: number) {
+  const factor = 10 ** decimals;
+  return Math.round(value * factor) / factor;
+}
+
+function formatCurrency(value: number) {
+  const rounded = roundTo(value, 2);
+  if (Number.isInteger(rounded)) {
+    return String(rounded);
+  }
+  return rounded.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
+}
+
+function getSliderBounds(sliderWigglePurchases: number) {
+  const wiggle = Math.max(0, sliderWigglePurchases) * 5;
+  return {
+    min: clamp(50 - wiggle, 0, 100),
+    max: clamp(50 + wiggle, 0, 100),
+  };
+}
+
 function CoinFlipper() {
-  const [result, setResult] = useState("");
   const [error, setError] = useState("");
   const [isFlipping, setIsFlipping] = useState(false);
   const [isHydrating, setIsHydrating] = useState(false);
   const [isPurchasing, setIsPurchasing] = useState(false);
+  const [isUpdatingChance, setIsUpdatingChance] = useState(false);
   const [showFlipAnimation, setShowFlipAnimation] = useState(false);
+  const [showOutcomeBubbles, setShowOutcomeBubbles] = useState(false);
+  const [coinVisualSize, setCoinVisualSize] = useState(DEFAULT_COIN_SIZE);
   const [isAuthed, setIsAuthed] = useState(false);
   const [currentUserId, setCurrentUserId] = useState<number | null>(null);
   const [progression, setProgression] = useState<Progression | null>(null);
@@ -44,10 +103,16 @@ function CoinFlipper() {
   const [lastFlipResults, setLastFlipResults] = useState<string[]>([]);
   const [displayHeadsTotal, setDisplayHeadsTotal] = useState(0);
   const [displayTailsTotal, setDisplayTailsTotal] = useState(0);
-  const [guestHeadsBoost, setGuestHeadsBoost] = useState(0);
-  const [guestOwnedCoins, setGuestOwnedCoins] = useState(1);
-  const [guestHeadsSpent, setGuestHeadsSpent] = useState(0);
+  const [lastCurrencyGain, setLastCurrencyGain] =
+    useState<LastCurrencyGain | null>(null);
+  const [guestProgression, setGuestProgression] = useState<GuestProgression>(
+    DEFAULT_GUEST_PROGRESSION,
+  );
   const [username, setUsername] = useState<string | null>(null);
+  const outcomeBubbleTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  const centerPanelRef = useRef<HTMLElement | null>(null);
   const navigate = useNavigate();
 
   const getTotalsKey = useCallback(
@@ -91,16 +156,32 @@ function CoinFlipper() {
     try {
       const raw = window.localStorage.getItem(GUEST_PROGRESSION_KEY);
       if (!raw) {
-        return { headsBoost: 0, ownedCoins: 1, headsSpent: 0 };
+        return DEFAULT_GUEST_PROGRESSION;
       }
       const parsed = JSON.parse(raw) as Partial<GuestProgression>;
+      const parsedSelectedChance = Number(parsed.selectedHeadsChance ?? 50);
       return {
-        headsBoost: Math.max(0, Number(parsed.headsBoost ?? 0) || 0),
+        headsCurrency: Math.max(0, Number(parsed.headsCurrency ?? 0) || 0),
+        tailsCurrency: Math.max(0, Number(parsed.tailsCurrency ?? 0) || 0),
         ownedCoins: Math.max(1, Number(parsed.ownedCoins ?? 1) || 1),
-        headsSpent: Math.max(0, Number(parsed.headsSpent ?? 0) || 0),
+        selectedHeadsChance: Number.isNaN(parsedSelectedChance)
+          ? 50
+          : clamp(parsedSelectedChance, 0, 100),
+        sliderWigglePurchases: Math.max(
+          0,
+          Number(parsed.sliderWigglePurchases ?? 0) || 0,
+        ),
+        flipMultiplierPurchases: Math.max(
+          0,
+          Number(parsed.flipMultiplierPurchases ?? 0) || 0,
+        ),
+        extraCoinPurchases: Math.max(
+          0,
+          Number(parsed.extraCoinPurchases ?? 0) || 0,
+        ),
       };
     } catch {
-      return { headsBoost: 0, ownedCoins: 1, headsSpent: 0 };
+      return DEFAULT_GUEST_PROGRESSION;
     }
   }, []);
 
@@ -120,10 +201,9 @@ function CoinFlipper() {
       setDisplayHeadsTotal(next.heads_total);
       setDisplayTailsTotal(next.tails_total);
       writeStoredTotals(next.user_id, next.heads_total, next.tails_total);
-      setActiveFlipCount((current) => {
-        const nextMax = next.owned_coins;
-        return Math.max(1, Math.min(current, nextMax));
-      });
+      setActiveFlipCount((current) =>
+        Math.max(1, Math.min(current, next.owned_coins)),
+      );
     } catch {
       setProgression(null);
       setIsAuthed(false);
@@ -137,13 +217,11 @@ function CoinFlipper() {
       const guestTotals = readStoredTotals(null);
       const fallbackHeads = Math.max(userTotals.heads, guestTotals.heads);
       const fallbackTails = Math.max(userTotals.tails, guestTotals.tails);
-      const guestProgression = readGuestProgression();
+      const nextGuestProgression = readGuestProgression();
       setCurrentUserId(null);
       setDisplayHeadsTotal(fallbackHeads);
       setDisplayTailsTotal(fallbackTails);
-      setGuestHeadsBoost(guestProgression.headsBoost);
-      setGuestOwnedCoins(guestProgression.ownedCoins);
-      setGuestHeadsSpent(guestProgression.headsSpent);
+      setGuestProgression(nextGuestProgression);
       setActiveFlipCount(1);
     } finally {
       setIsHydrating(false);
@@ -160,25 +238,174 @@ function CoinFlipper() {
 
   useEffect(() => {
     if (!isAuthed) {
-      writeGuestProgression({
-        headsBoost: guestHeadsBoost,
-        ownedCoins: guestOwnedCoins,
-        headsSpent: guestHeadsSpent,
-      });
+      writeGuestProgression(guestProgression);
+    }
+  }, [guestProgression, isAuthed, writeGuestProgression]);
+
+  useEffect(() => {
+    if (!showFlipAnimation && lastFlipResults.length === 0) {
+      setCoinVisualSize(DEFAULT_COIN_SIZE);
+    }
+  }, [showFlipAnimation, lastFlipResults.length]);
+
+  useLayoutEffect(() => {
+    const centerPanel = centerPanelRef.current;
+    const hasCoinGrid = showFlipAnimation || lastFlipResults.length > 0;
+    if (!centerPanel || !hasCoinGrid || coinVisualSize <= MIN_COIN_SIZE) {
+      return;
+    }
+
+    const hasOverflow = centerPanel.scrollHeight > centerPanel.clientHeight;
+    if (!hasOverflow) {
+      return;
+    }
+
+    const shrinkRatio = centerPanel.clientHeight / centerPanel.scrollHeight;
+    const nextSize = Math.max(
+      MIN_COIN_SIZE,
+      Math.floor(coinVisualSize * shrinkRatio) - 1,
+    );
+    if (nextSize < coinVisualSize) {
+      setCoinVisualSize(nextSize);
     }
   }, [
-    isAuthed,
-    guestHeadsBoost,
-    guestOwnedCoins,
-    guestHeadsSpent,
-    writeGuestProgression,
+    coinVisualSize,
+    showFlipAnimation,
+    lastFlipResults.length,
+    lastCurrencyGain,
+    activeFlipCount,
   ]);
+
+  useEffect(() => {
+    const handleResize = () => {
+      setCoinVisualSize(DEFAULT_COIN_SIZE);
+    };
+
+    window.addEventListener("resize", handleResize);
+    return () => {
+      window.removeEventListener("resize", handleResize);
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (outcomeBubbleTimeoutRef.current) {
+        clearTimeout(outcomeBubbleTimeoutRef.current);
+      }
+    };
+  }, []);
+
+  const triggerOutcomeBubbles = useCallback(() => {
+    setShowOutcomeBubbles(true);
+    if (outcomeBubbleTimeoutRef.current) {
+      clearTimeout(outcomeBubbleTimeoutRef.current);
+    }
+    outcomeBubbleTimeoutRef.current = setTimeout(() => {
+      setShowOutcomeBubbles(false);
+      outcomeBubbleTimeoutRef.current = null;
+    }, 1000);
+  }, []);
+
+  const currentSelectedHeadsChance = isAuthed
+    ? (progression?.selected_heads_chance ?? 50)
+    : guestProgression.selectedHeadsChance;
+  const currentSliderWigglePurchases = isAuthed
+    ? (progression?.slider_wiggle_purchases ?? 0)
+    : guestProgression.sliderWigglePurchases;
+  const sliderBounds = isAuthed
+    ? {
+        min: progression?.slider_min_heads_chance ?? 50,
+        max: progression?.slider_max_heads_chance ?? 50,
+      }
+    : getSliderBounds(currentSliderWigglePurchases);
+  const sliderUnlocked = isAuthed
+    ? (progression?.probability_slider_unlocked ?? false)
+    : currentSliderWigglePurchases > 0;
+  const headsCurrency = isAuthed
+    ? (progression?.heads_currency ?? 0)
+    : guestProgression.headsCurrency;
+  const tailsCurrency = isAuthed
+    ? (progression?.tails_currency ?? 0)
+    : guestProgression.tailsCurrency;
+  const ownedCoins = isAuthed
+    ? (progression?.owned_coins ?? 1)
+    : guestProgression.ownedCoins;
+  const headsChance = clamp(
+    currentSelectedHeadsChance,
+    sliderBounds.min,
+    sliderBounds.max,
+  );
+  const tailsChance = 100 - headsChance;
+  const maxSelectableFlips = Math.max(1, ownedCoins);
+  const currentFlipMultiplier = isAuthed
+    ? (progression?.flip_currency_multiplier ?? 1)
+    : roundTo(1 + guestProgression.flipMultiplierPurchases * 0.1, 1);
+  const probabilityWiggleCost = getShopItemCost(
+    "probability_wiggle",
+    isAuthed
+      ? (progression?.slider_wiggle_purchases ?? 0)
+      : guestProgression.sliderWigglePurchases,
+  );
+  const flipMultiplierCost = getShopItemCost(
+    "flip_multiplier",
+    isAuthed
+      ? (progression?.flip_multiplier_purchases ?? 0)
+      : guestProgression.flipMultiplierPurchases,
+  );
+  const extraCoinCost = getShopItemCost(
+    "extra_coin",
+    isAuthed
+      ? (progression?.extra_coin_purchases ?? 0)
+      : guestProgression.extraCoinPurchases,
+  );
+  const canAffordProbabilityWiggle =
+    headsCurrency >= probabilityWiggleCost.heads &&
+    tailsCurrency >= probabilityWiggleCost.tails;
+  const canAffordFlipMultiplier = tailsCurrency >= flipMultiplierCost.tails;
+  const canAffordExtraCoin = headsCurrency >= extraCoinCost.heads;
+  const coinGridStyle = {
+    "--coin-size": `${coinVisualSize}px`,
+  } as CSSProperties;
+
+  const commitProbabilityChange = async (nextChance: number) => {
+    const boundedChance = clamp(nextChance, sliderBounds.min, sliderBounds.max);
+    setError("");
+    if (!sliderUnlocked) {
+      return;
+    }
+
+    if (!isAuthed) {
+      setGuestProgression((current) => ({
+        ...current,
+        selectedHeadsChance: boundedChance,
+      }));
+      return;
+    }
+
+    try {
+      setIsUpdatingChance(true);
+      const next = await updateProbabilitySetting(boundedChance);
+      setProgression(next);
+      setDisplayHeadsTotal(next.heads_total);
+      setDisplayTailsTotal(next.tails_total);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to update probability",
+      );
+    } finally {
+      setIsUpdatingChance(false);
+    }
+  };
 
   const flipCoin = async () => {
     const flipCount = Math.max(1, ownedCoins);
     setError("");
-    setResult("");
     setShowFlipAnimation(true);
+    setShowOutcomeBubbles(false);
+    if (outcomeBubbleTimeoutRef.current) {
+      clearTimeout(outcomeBubbleTimeoutRef.current);
+      outcomeBubbleTimeoutRef.current = null;
+    }
     setActiveFlipCount(flipCount);
     setLastFlipResults([]);
 
@@ -190,8 +417,7 @@ function CoinFlipper() {
       setIsFlipping(true);
 
       if (!isAuthed) {
-        const effectiveGuestChance = Math.min(95, 50 + guestHeadsBoost);
-        const headsProbability = effectiveGuestChance / 100;
+        const headsProbability = headsChance / 100;
         const guestResults = Array.from({ length: flipCount }, () =>
           Math.random() < headsProbability ? "Heads" : "Tails",
         );
@@ -199,21 +425,41 @@ function CoinFlipper() {
           (value) => value === "Heads",
         ).length;
         const tailsCount = flipCount - headsCount;
+        const nextMultiplier = currentFlipMultiplier;
+        const headsCurrencyGain = roundTo(headsCount * nextMultiplier, 2);
+        const tailsCurrencyGain = roundTo(tailsCount * nextMultiplier, 2);
 
         await animationDelay;
-        setResult(`Heads ${headsCount} | Tails ${tailsCount}`);
         setLastFlipResults(guestResults);
+        triggerOutcomeBubbles();
+        setLastCurrencyGain({
+          heads: headsCurrencyGain,
+          tails: tailsCurrencyGain,
+          multiplier: nextMultiplier,
+        });
         setDisplayHeadsTotal((current) => current + headsCount);
         setDisplayTailsTotal((current) => current + tailsCount);
+        setGuestProgression((current) => ({
+          ...current,
+          headsCurrency: roundTo(current.headsCurrency + headsCurrencyGain, 2),
+          tailsCurrency: roundTo(current.tailsCurrency + tailsCurrencyGain, 2),
+        }));
         return;
       }
 
       const data = await flipCoins(flipCount);
       await animationDelay;
-      setResult(`Heads ${data.heads_count} | Tails ${data.tails_count}`);
+      const nextMultiplier =
+        data.progression?.flip_currency_multiplier ?? currentFlipMultiplier;
+      setLastCurrencyGain({
+        heads: roundTo(data.heads_count * nextMultiplier, 2),
+        tails: roundTo(data.tails_count * nextMultiplier, 2),
+        multiplier: nextMultiplier,
+      });
       setLastFlipResults(
         data.results?.length ? data.results : data.result ? [data.result] : [],
       );
+      triggerOutcomeBubbles();
       if (data.progression) {
         setProgression(data.progression);
         setCurrentUserId(data.progression.user_id);
@@ -236,23 +482,54 @@ function CoinFlipper() {
   };
 
   const handlePurchase = async (item: keyof typeof SHOP_ITEMS) => {
-    const itemConfig = SHOP_ITEMS[item];
+    const purchaseCount = isAuthed
+      ? (progression?.[
+          item === "probability_wiggle"
+            ? "slider_wiggle_purchases"
+            : item === "flip_multiplier"
+              ? "flip_multiplier_purchases"
+              : "extra_coin_purchases"
+        ] ?? 0)
+      : item === "probability_wiggle"
+        ? guestProgression.sliderWigglePurchases
+        : item === "flip_multiplier"
+          ? guestProgression.flipMultiplierPurchases
+          : guestProgression.extraCoinPurchases;
+    const itemCost = getShopItemCost(item, purchaseCount);
 
     if (!isAuthed) {
       setError("");
-      const guestCurrency = Math.max(0, displayHeadsTotal - guestHeadsSpent);
-      if (guestCurrency < itemConfig.cost) {
-        setError("Insufficient heads currency");
+      if (headsCurrency < itemCost.heads || tailsCurrency < itemCost.tails) {
+        setError("Insufficient currency");
         return;
       }
 
-      setGuestHeadsSpent((current) => current + itemConfig.cost);
-      if (item === "heads_boost") {
-        setGuestHeadsBoost((current) => current + 2);
-      }
-      if (item === "extra_coin") {
-        setGuestOwnedCoins((current) => current + 1);
-      }
+      setGuestProgression((current) => {
+        const next = { ...current };
+        next.headsCurrency -= itemCost.heads;
+        next.tailsCurrency -= itemCost.tails;
+
+        if (item === "probability_wiggle") {
+          next.sliderWigglePurchases += 1;
+          const bounds = getSliderBounds(next.sliderWigglePurchases);
+          next.selectedHeadsChance = clamp(
+            next.selectedHeadsChance,
+            bounds.min,
+            bounds.max,
+          );
+        }
+
+        if (item === "flip_multiplier") {
+          next.flipMultiplierPurchases += 1;
+        }
+
+        if (item === "extra_coin") {
+          next.extraCoinPurchases += 1;
+          next.ownedCoins += 1;
+        }
+
+        return next;
+      });
       return;
     }
 
@@ -265,8 +542,9 @@ function CoinFlipper() {
       setCurrentUserId(next.user_id);
       setDisplayHeadsTotal(next.heads_total);
       setDisplayTailsTotal(next.tails_total);
-      const nextMax = next.owned_coins;
-      setActiveFlipCount((current) => Math.max(1, Math.min(current, nextMax)));
+      setActiveFlipCount((current) =>
+        Math.max(1, Math.min(current, next.owned_coins)),
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Purchase failed");
     } finally {
@@ -287,29 +565,18 @@ function CoinFlipper() {
       setProgression(null);
       setError("");
       setActiveFlipCount(1);
+      const guestTotals = readStoredTotals(null);
+      setDisplayHeadsTotal(guestTotals.heads);
+      setDisplayTailsTotal(guestTotals.tails);
+      setGuestProgression(readGuestProgression());
     } catch (err) {
       setError(err instanceof Error ? err.message : "Logout failed");
     }
   };
 
-  const effectiveChance = isAuthed
-    ? (progression?.effective_heads_chance ?? 50)
-    : Math.min(95, 50 + guestHeadsBoost);
-  const headsCurrency = isAuthed
-    ? (progression?.heads_currency ?? 0)
-    : Math.max(0, displayHeadsTotal - guestHeadsSpent);
-  const headsTotal = isAuthed
-    ? (progression?.heads_total ?? 0)
-    : displayHeadsTotal;
-  const tailsTotal = isAuthed
-    ? (progression?.tails_total ?? 0)
-    : displayTailsTotal;
-  const ownedCoins = isAuthed
-    ? (progression?.owned_coins ?? 1)
-    : guestOwnedCoins;
-  const maxSelectableFlips = Math.max(1, ownedCoins);
-  const canAffordBoost = headsCurrency >= SHOP_ITEMS.heads_boost.cost;
-  const canAffordCoin = headsCurrency >= SHOP_ITEMS.extra_coin.cost;
+  const sliderHandleChange = (event: ChangeEvent<HTMLInputElement>) => {
+    void commitProbabilityChange(Number(event.target.value));
+  };
 
   return (
     <>
@@ -321,7 +588,7 @@ function CoinFlipper() {
         />
         <div className="header-login-wrapper">
           {!isAuthed && username && (
-            <span className= "welcome-text">Welcome, {username}!</span>
+            <span className="welcome-text">Welcome, {username}!</span>
           )}
 
           {!isAuthed ? (
@@ -340,71 +607,146 @@ function CoinFlipper() {
         <section className="chance-panel">
           <h3>Stats</h3>
           <p className="chance-text">
-            Heads/Tails chance: {effectiveChance}% / {100 - effectiveChance}%
+            Heads currency: {formatCurrency(headsCurrency)}
           </p>
-          <p className="chance-text">Heads currency: {headsCurrency}</p>
           <p className="chance-text">
-            Stored totals: Heads {headsTotal} | Tails {tailsTotal}
+            Tails currency: {formatCurrency(tailsCurrency)}
+          </p>
+          <p className="chance-text">
+            Flip multiplier: x{currentFlipMultiplier.toFixed(1)}
+          </p>
+          <p className="chance-text">
+            Stored totals: Heads {displayHeadsTotal} | Tails {displayTailsTotal}
           </p>
           <p className="chance-text">Owned coins: {ownedCoins}</p>
+          <div className="slider-panel">
+            <p className="chance-text slider-title">Probability Slider</p>
+            <p className="chance-text slider-value">
+              Heads {headsChance}% / Tails {tailsChance}%
+            </p>
+            <p className="chance-text">
+              Range: {sliderBounds.min}% to {sliderBounds.max}%
+            </p>
+            <input
+              type="range"
+              min={sliderBounds.min}
+              max={sliderBounds.max}
+              step={1}
+              value={headsChance}
+              disabled={!sliderUnlocked || isHydrating || isUpdatingChance}
+              onChange={sliderHandleChange}
+            />
+            {!sliderUnlocked && (
+              <p className="chance-text subtle-text">
+                Buy the probability wiggle-room item to unlock this control.
+              </p>
+            )}
+          </div>
         </section>
 
-        <section className="flip-controls center-panel">
-          {showFlipAnimation && (
-            <div className="coin-grid">
-              {Array.from({ length: activeFlipCount }, (_, index) => (
-                <img
-                  key={`flip-anim-${index}`}
-                  src={epicFlipAnimation}
-                  alt="Flipping coin"
-                  className="coin-visual"
-                />
-              ))}
-            </div>
-          )}
-          {!showFlipAnimation && lastFlipResults.length > 0 && (
-            <div className="coin-grid">
-              {lastFlipResults.map((coinResult, index) => (
-                <img
-                  key={`flip-result-${index}`}
-                  src={coinResult === "Heads" ? headsImg : tailsImg}
-                  alt={coinResult}
-                  className="coin-visual"
-                />
-              ))}
-            </div>
-          )}
-          {!showFlipAnimation && lastFlipResults.length === 0 && (
-            <div className="coin-visual coin-placeholder">Ready</div>
-          )}
-          <p className="coin-result">{result}</p>
+        <section ref={centerPanelRef} className="flip-controls center-panel">
+          <div className="flip-visual-area">
+            {showFlipAnimation && (
+              <div className="coin-grid" style={coinGridStyle}>
+                {Array.from({ length: activeFlipCount }, (_, index) => (
+                  <img
+                    key={`flip-anim-${index}`}
+                    src={epicFlipAnimation}
+                    alt="Flipping coin"
+                    className="coin-visual"
+                  />
+                ))}
+              </div>
+            )}
+            {!showFlipAnimation && lastFlipResults.length > 0 && (
+              <div
+                className="coin-grid result-bubble-grid"
+                style={coinGridStyle}
+              >
+                {lastFlipResults.map((coinResult, index) => (
+                  <div
+                    key={`flip-result-${index}`}
+                    className="coin-result-stack"
+                  >
+                    <img
+                      src={coinResult === "Heads" ? headsImg : tailsImg}
+                      alt={coinResult}
+                      className="coin-visual"
+                    />
+                    {showOutcomeBubbles && (
+                      <span
+                        className={`flip-bubble overlay ${coinResult === "Heads" ? "heads" : "tails"}`}
+                      >
+                        {coinResult}!
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+            {!showFlipAnimation && lastFlipResults.length === 0 && (
+              <div className="coin-visual coin-placeholder">Ready</div>
+            )}
+          </div>
           <button
             onClick={flipCoin}
-            disabled={isFlipping || isHydrating || isPurchasing}
+            disabled={
+              isFlipping || isHydrating || isPurchasing || isUpdatingChance
+            }
             className="flip-option active"
           >
             {isFlipping
               ? "Flipping..."
               : `Flip ${maxSelectableFlips} coin${maxSelectableFlips === 1 ? "" : "s"}`}
           </button>
+          {lastCurrencyGain && (
+            <p className="chance-text subtle-text gain-text">
+              Gained this flip: +{formatCurrency(lastCurrencyGain.heads)} heads
+              currency, +{formatCurrency(lastCurrencyGain.tails)} tails currency
+              (x{lastCurrencyGain.multiplier.toFixed(1)})
+            </p>
+          )}
         </section>
 
         <section className="shop-panel">
           <h3>Shop</h3>
           <button
-            onClick={() => handlePurchase("heads_boost")}
-            disabled={isPurchasing || isFlipping || !canAffordBoost}
+            onClick={() => handlePurchase("probability_wiggle")}
+            disabled={
+              isPurchasing ||
+              isFlipping ||
+              isUpdatingChance ||
+              !canAffordProbabilityWiggle
+            }
           >
-            {SHOP_ITEMS.heads_boost.label} ({SHOP_ITEMS.heads_boost.cost} Heads)
+            {SHOP_ITEMS.probability_wiggle.label} ({probabilityWiggleCost.heads}{" "}
+            Heads + {probabilityWiggleCost.tails} Tails)
+          </button>
+          <button
+            onClick={() => handlePurchase("flip_multiplier")}
+            disabled={
+              isPurchasing ||
+              isFlipping ||
+              isUpdatingChance ||
+              !canAffordFlipMultiplier
+            }
+          >
+            {SHOP_ITEMS.flip_multiplier.label} ({flipMultiplierCost.tails}{" "}
+            Tails)
           </button>
           <button
             onClick={() => handlePurchase("extra_coin")}
-            disabled={isPurchasing || isFlipping || !canAffordCoin}
+            disabled={
+              isPurchasing ||
+              isFlipping ||
+              isUpdatingChance ||
+              !canAffordExtraCoin
+            }
           >
-            {SHOP_ITEMS.extra_coin.label} ({SHOP_ITEMS.extra_coin.cost} Heads)
+            {SHOP_ITEMS.extra_coin.label} ({extraCoinCost.heads} Heads)
           </button>
           {!isAuthed && (
-            <p className="chance-text">
+            <p className="chance-text subtle-text">
               Guest progress saves locally. Login to sync server-side.
             </p>
           )}
