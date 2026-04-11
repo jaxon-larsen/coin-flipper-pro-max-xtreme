@@ -11,6 +11,7 @@ from pydantic import BaseModel, EmailStr
 from database import create_database, get_conn
 from User_Services import create_user, get_user, login_user
 from hash import validate
+from anticheatService import anti_cheat
 from Auth_Services import (
     create_session,
     validate_session,
@@ -192,6 +193,11 @@ def flip_coin(
             progression, "effective_heads_chance"
         )
         max_allowed_flips = require_progression_int(progression, "owned_coins")
+        
+        # Validate rate limit w/o recording yet
+        is_valid, error_message = anti_cheat.validate_flip_request(user_id, flip_count)
+        if not is_valid:
+            raise HTTPException(status_code=429, detail=error_message)
 
     if flip_count > max_allowed_flips:
         raise HTTPException(
@@ -199,6 +205,7 @@ def flip_coin(
             detail=f"You can only flip up to {max_allowed_flips} coin(s) right now",
         )
 
+    # Perform flips
     results = []
     heads_probability = effective_heads_chance / 100
     for _ in range(flip_count):
@@ -208,11 +215,15 @@ def flip_coin(
     heads_count = sum(1 for outcome in results if outcome == "Heads")
     tails_count = flip_count - heads_count
     progression = None
+    
     if user_id:
+        # Update stats
         progression = apply_flip_results(user_id, flip_count, heads_count, tails_count)
         if progression:
             progression = attach_username_to_progression(progression)
-
+        
+        # Record the successful flips for limiting requests
+        anti_cheat.record_flips(user_id, flip_count)
     return {
         "result": results[0],
         "results": results,

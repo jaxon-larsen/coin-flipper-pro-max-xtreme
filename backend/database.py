@@ -19,89 +19,53 @@ def create_database():
     conn = get_conn()
     cur = conn.cursor()
 
-    cur.execute(
-        """CREATE TABLE IF NOT EXISTS Users (
-        user_id INTEGER PRIMARY KEY AUTOINCREMENT,
-        username TEXT UNIQUE NOT NULL,
-        email TEXT UNIQUE NOT NULL,
-        password_hash TEXT NOT NULL,
-        salt TEXT NOT NULL,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-
-    );"""
-    )
-
-    cur.execute(
-        """CREATE TABLE IF NOT EXISTS Auth(
-        auth_id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER,
-        failed_attempts INTEGER DEFAULT 0,
-        last_attempt DATETIME,
-        twofa_code TEXT,
-        twofa_exp DateTime,
-        FOREIGN KEY (user_id) REFERENCES Users(user_id)
-    );"""
-    )
-
-    cur.execute(
-        """CREATE TABLE IF NOT EXISTS User_stats(
-        user_id INTEGER PRIMARY KEY,
-        flips INTEGER DEFAULT 0,
-        coins INTEGER DEFAULT 0,
-        tails_currency INTEGER DEFAULT 0,
-        FOREIGN KEY(user_id) REFERENCES Users(user_id)
-    );"""
-    )
-
-    # Backfill new progression fields for existing databases.
-    cur.execute("PRAGMA table_info(User_stats)")
-    user_stats_columns = {column[1] for column in cur.fetchall()}
-
-    if "heads_boost" not in user_stats_columns:
-        cur.execute(
-            "ALTER TABLE User_stats ADD COLUMN heads_boost INTEGER NOT NULL DEFAULT 0"
+    # Basic tables without over-engineering
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS Users (
+            user_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT UNIQUE NOT NULL,
+            email TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL,
+            salt TEXT NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
+    """)
 
-    if "owned_coins" not in user_stats_columns:
-        cur.execute(
-            "ALTER TABLE User_stats ADD COLUMN owned_coins INTEGER NOT NULL DEFAULT 1"
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS Auth(
+            auth_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER,
+            failed_attempts INTEGER DEFAULT 0,
+            last_attempt DATETIME,
+            session_token TEXT,
+            session_expiry DATETIME,
+            FOREIGN KEY (user_id) REFERENCES Users(user_id)
         )
+    """)
 
-    if "heads_total" not in user_stats_columns:
-        cur.execute(
-            "ALTER TABLE User_stats ADD COLUMN heads_total INTEGER NOT NULL DEFAULT 0"
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS User_stats(
+            user_id INTEGER PRIMARY KEY,
+            flips INTEGER DEFAULT 0,
+            coins INTEGER DEFAULT 0,
+            heads_boost INTEGER DEFAULT 0,
+            owned_coins INTEGER DEFAULT 1,
+            heads_total INTEGER DEFAULT 0,
+            tails_total INTEGER DEFAULT 0,
+            FOREIGN KEY(user_id) REFERENCES Users(user_id)
         )
+    """)
 
-    if "tails_total" not in user_stats_columns:
-        cur.execute(
-            "ALTER TABLE User_stats ADD COLUMN tails_total INTEGER NOT NULL DEFAULT 0"
+    # Simple flip history for rate limiting only
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS Flip_history(
+            flip_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER,
+            flip_time DATETIME DEFAULT CURRENT_TIMESTAMP,
+            flips_requested INTEGER,
+            FOREIGN KEY(user_id) REFERENCES Users(user_id)
         )
-
-    if "selected_heads_chance" not in user_stats_columns:
-        cur.execute(
-            "ALTER TABLE User_stats ADD COLUMN selected_heads_chance INTEGER NOT NULL DEFAULT 50"
-        )
-
-    if "slider_wiggle_purchases" not in user_stats_columns:
-        cur.execute(
-            "ALTER TABLE User_stats ADD COLUMN slider_wiggle_purchases INTEGER NOT NULL DEFAULT 0"
-        )
-
-    if "flip_multiplier_purchases" not in user_stats_columns:
-        cur.execute(
-            "ALTER TABLE User_stats ADD COLUMN flip_multiplier_purchases INTEGER NOT NULL DEFAULT 0"
-        )
-
-    if "extra_coin_purchases" not in user_stats_columns:
-        cur.execute(
-            "ALTER TABLE User_stats ADD COLUMN extra_coin_purchases INTEGER NOT NULL DEFAULT 0"
-        )
-
-    if "tails_currency" not in user_stats_columns:
-        cur.execute(
-            "ALTER TABLE User_stats ADD COLUMN tails_currency INTEGER NOT NULL DEFAULT 0"
-        )
-
+    """)
     conn.commit()
     conn.close()
 
