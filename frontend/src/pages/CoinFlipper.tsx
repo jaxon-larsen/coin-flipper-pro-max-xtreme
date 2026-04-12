@@ -10,7 +10,7 @@ import {
 import { useNavigate } from "react-router-dom";
 import headsImg from "../assets/heads.png";
 import tailsImg from "../assets/tails.png";
-import epicFlipAnimation from "../assets/flip_animation.gif";
+import epicFlipAnimation from "../assets/flip_animation_removebg.gif";
 import logoImg from "../assets/cfpmx_logo.png";
 import {
   fetchProgression,
@@ -62,15 +62,18 @@ const DEFAULT_GUEST_PROGRESSION: GuestProgression = {
   extraCoinPurchases: 0,
 };
 
+/** Clamps a value to be within [min, max]. Used for probability slider bounds and currency amounts. */
 function clamp(value: number, min: number, max: number) {
   return Math.max(min, Math.min(max, value));
 }
 
+/** Rounds a number to a specified decimal place. Used for currency and multiplier precision. */
 function roundTo(value: number, decimals: number) {
   const factor = 10 ** decimals;
   return Math.round(value * factor) / factor;
 }
 
+/** Formats currency for display. */
 function formatCurrency(value: number) {
   const rounded = roundTo(value, 2);
   if (Number.isInteger(rounded)) {
@@ -79,6 +82,7 @@ function formatCurrency(value: number) {
   return rounded.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
 }
 
+/** Calculates slider min/max bounds based on probability-wiggle purchases. */
 function getSliderBounds(sliderWigglePurchases: number) {
   const wiggle = Math.max(0, sliderWigglePurchases) * 5;
   return {
@@ -115,12 +119,14 @@ function CoinFlipper() {
   const centerPanelRef = useRef<HTMLElement | null>(null);
   const navigate = useNavigate();
 
+  /** Generates localStorage key for storing flip totals (heads/tails counts).*/
   const getTotalsKey = useCallback(
     (userId: number | null) =>
       userId ? `${USER_TOTALS_PREFIX}${userId}` : GUEST_TOTALS_KEY,
     [],
   );
 
+  /** Retrieves stored flip totals from localStorage. */
   const readStoredTotals = useCallback(
     (userId: number | null): StoredTotals => {
       try {
@@ -142,6 +148,7 @@ function CoinFlipper() {
     [getTotalsKey],
   );
 
+  /** Persists flip totals to localStorage. */
   const writeStoredTotals = useCallback(
     (userId: number | null, heads: number, tails: number) => {
       window.localStorage.setItem(
@@ -152,6 +159,7 @@ function CoinFlipper() {
     [getTotalsKey],
   );
 
+  /** Loads guest progression from localStorage, validating/clamping all values. */
   const readGuestProgression = useCallback((): GuestProgression => {
     try {
       const raw = window.localStorage.getItem(GUEST_PROGRESSION_KEY);
@@ -185,10 +193,12 @@ function CoinFlipper() {
     }
   }, []);
 
+  /** Persists guest progression (purchases, currency, slider settings) to localStorage. */
   const writeGuestProgression = useCallback((next: GuestProgression) => {
     window.localStorage.setItem(GUEST_PROGRESSION_KEY, JSON.stringify(next));
   }, []);
 
+  /** On login, attempts to fetch authenticated user progression. Falls back to guest state if not logged in. */
   const hydrateProgression = useCallback(async () => {
     try {
       setIsHydrating(true);
@@ -294,7 +304,7 @@ function CoinFlipper() {
       }
     };
   }, []);
-
+  /** Displays outcome bubbles ("Heads!" / "Tails!"). */
   const triggerOutcomeBubbles = useCallback(() => {
     setShowOutcomeBubbles(true);
     if (outcomeBubbleTimeoutRef.current) {
@@ -366,7 +376,7 @@ function CoinFlipper() {
   const coinGridStyle = {
     "--coin-size": `${coinVisualSize}px`,
   } as CSSProperties;
-
+  /** Updates probability slider to new heads chance. */
   const commitProbabilityChange = async (nextChance: number) => {
     const boundedChance = clamp(nextChance, sliderBounds.min, sliderBounds.max);
     setError("");
@@ -397,6 +407,7 @@ function CoinFlipper() {
     }
   };
 
+  /** Performs a coin flip: animates, calculates outcomes (weighted by heads_chance), updates totals, and triggers outcome bubbles. */
   const flipCoin = async () => {
     const flipCount = Math.max(1, ownedCoins);
     setError("");
@@ -481,6 +492,7 @@ function CoinFlipper() {
     }
   };
 
+  /** Handles shop item purchases. */
   const handlePurchase = async (item: keyof typeof SHOP_ITEMS) => {
     const purchaseCount = isAuthed
       ? (progression?.[
@@ -552,10 +564,12 @@ function CoinFlipper() {
     }
   };
 
+  /** Navigates user to the login page. */
   const handleLogin = () => {
     navigate("/login");
   };
 
+  /** Logs out the current user, clears auth state, and reverts to guest progression. */
   const handleLogout = async () => {
     try {
       await logout();
@@ -574,6 +588,7 @@ function CoinFlipper() {
     }
   };
 
+  /** Updates probability slider on change event. */
   const sliderHandleChange = (event: ChangeEvent<HTMLInputElement>) => {
     void commitProbabilityChange(Number(event.target.value));
   };
@@ -703,7 +718,6 @@ function CoinFlipper() {
             <p className="chance-text subtle-text gain-text">
               Gained this flip: +{formatCurrency(lastCurrencyGain.heads)} heads
               currency, +{formatCurrency(lastCurrencyGain.tails)} tails currency
-              (x{lastCurrencyGain.multiplier.toFixed(1)})
             </p>
           )}
         </section>

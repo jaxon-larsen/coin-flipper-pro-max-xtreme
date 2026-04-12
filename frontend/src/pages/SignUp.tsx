@@ -23,6 +23,7 @@ function SignUp() {
   const [passwordErrors, setPasswordErrors] = useState<string[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  /** Validates all signup form fields: required fields, email format, and password match. Returns error message or empty string. */
   const validateForm = () => {
     if (!username.trim() || !email.trim() || !password || !confirmPassword) {
       return "All fields are required";
@@ -40,6 +41,7 @@ function SignUp() {
     return "";
   };
 
+  /** Validates form, submits signup credentials to backend, and displays password policy errors if returned by server. */
   const handleSignUp = async (e: React.SubmitEvent) => {
     e.preventDefault();
     setError("");

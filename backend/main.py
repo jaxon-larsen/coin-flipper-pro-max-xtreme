@@ -1,10 +1,13 @@
 from contextlib import asynccontextmanager
+from collections import defaultdict, deque
 import os
+from threading import Lock
+import time
 from typing import Optional
 from datetime import datetime
 from fastapi.responses import JSONResponse
 
-from fastapi import FastAPI, Query, HTTPException, Cookie
+from fastapi import FastAPI, Query, HTTPException, Cookie, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, EmailStr
 
@@ -29,6 +32,14 @@ from Game_Services import (
 )
 
 import random
+
+
+AUTH_RATE_LIMIT_WINDOW_SECONDS = 60
+AUTH_RATE_LIMIT_MAX_PER_IP = 10
+AUTH_RATE_LIMIT_MAX_PER_USER = 5
+
+_AUTH_RATE_LIMITS: dict[tuple[str, str], deque[float]] = defaultdict(deque)
+_AUTH_RATE_LIMIT_LOCK = Lock()
 
 
 class LoginRequest(BaseModel):
@@ -110,6 +121,49 @@ def attach_username_to_progression(progression: dict) -> dict:
 
     progression["username"] = user_row["username"]
     return progression
+
+
+def reset_auth_rate_limits() -> None:
+    with _AUTH_RATE_LIMIT_LOCK:
+        _AUTH_RATE_LIMITS.clear()
+
+
+def _get_client_ip(request: Request) -> str:
+    if request.client and request.client.host:
+        return request.client.host
+    return "unknown"
+
+
+def _enforce_rate_limit(bucket_key: tuple[str, str], limit: int) -> None:
+    now = time.monotonic()
+    window_start = now - AUTH_RATE_LIMIT_WINDOW_SECONDS
+
+    with _AUTH_RATE_LIMIT_LOCK:
+        request_times = _AUTH_RATE_LIMITS[bucket_key]
+
+        while request_times and request_times[0] < window_start:
+            request_times.popleft()
+
+        if len(request_times) >= limit:
+            raise HTTPException(
+                status_code=429,
+                detail="Too many auth attempts. Please try again later.",
+            )
+
+        request_times.append(now)
+
+
+def enforce_auth_rate_limit(request: Request, *, username: Optional[str], action: str) -> None:
+    client_ip = _get_client_ip(request)
+    _enforce_rate_limit((action, f"ip:{client_ip}"), AUTH_RATE_LIMIT_MAX_PER_IP)
+
+    if username:
+        normalized_username = username.strip().lower()
+        if normalized_username:
+            _enforce_rate_limit(
+                (action, f"user:{normalized_username}"),
+                AUTH_RATE_LIMIT_MAX_PER_USER,
+            )
 
 
 @app.get("/api/player/stats")
@@ -238,28 +292,23 @@ def flip_coin(
 
 
 @app.post("/api/login")
-def login(data: LoginRequest):
-    print(f"Login attempt for username: {data.username}")
+def login(data: LoginRequest, request: Request):
+    enforce_auth_rate_limit(request, username=data.username, action="login")
 
     user = login_user(data.username, data.password)
-    print(f"Login result: {user}")
 
     # Check if the result is an error dictionary
     if user and isinstance(user, dict):
         if "error" in user:
-            print(f"Login error: {user['error']}")
             raise HTTPException(status_code=401, detail=user["error"])
 
     if not user:
-        print("No user found")
         raise HTTPException(status_code=401, detail="Invalid login")
 
     # Create session
     try:
         session_token = create_session(user["user_id"])
-        print(f"Session created: {session_token}")
     except Exception as e:
-        print(f"Session creation error: {e}")
         raise HTTPException(status_code=500, detail="Failed to create session")
 
     # Create response with user data
@@ -286,12 +335,13 @@ def login(data: LoginRequest):
         path="/",
     )
 
-    print("Login successful, returning response")
     return response
 
 
 @app.post("/api/signup")
-def signup(data: SignupRequests):
+def signup(data: SignupRequests, request: Request):
+    enforce_auth_rate_limit(request, username=data.username, action="signup")
+
     valid, errors = validate(data.password)
     if not valid:
         raise HTTPException(status_code=400, detail="\n".join(errors))

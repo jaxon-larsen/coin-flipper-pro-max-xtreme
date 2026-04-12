@@ -8,45 +8,42 @@ function Login() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const navigate = useNavigate();
 
-  const handleLogin = async (e: React.FormEvent) => {
-  e.preventDefault();
-  setError("");
+  /** Validates form input and submits login credentials to the backend. Navigates to home on success. */
+  const handleLogin = async (e: React.SubmitEvent) => {
+    e.preventDefault();
+    setError("");
 
-  if (!username || !password) {
-    setError("Username and password are required");
-    return;
-  }
-
-  try {
-    setIsSubmitting(true);
-    console.log("Sending login request for:", username);
-    
-    const response = await fetch("/api/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ username, password }),
-    });
-
-    console.log("Response status:", response.status);
-    const data = await response.json();
-    console.log("Response data:", data);
-
-    if (response.ok) {
-      console.log("Login successful, navigating to home");
-      navigate("/");
-    } else {
-      console.log("Login failed:", data);
-      setError(data.detail || "Invalid username or password");
+    if (!username || !password) {
+      setError("Username and password are required");
+      return;
     }
-  } catch (err) {
-    setError("Failed to connect to server");
-    console.error("Fetch error:", err);
-  } finally {
-    setIsSubmitting(false);
-  }
-};
 
+    try {
+      setIsSubmitting(true);
+
+      const response = await fetch("/api/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ username, password }),
+      });
+
+      const data = await response.json();
+
+      if (response.ok) {
+        navigate("/");
+      } else {
+        setError(data.detail || "Invalid username or password");
+      }
+    } catch (err) {
+      setError("Failed to connect to server");
+      console.error("Fetch error:", err);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  /** Navigates user back to the home page. */
   const goBack = () => {
     navigate("/");
   };
