@@ -47,11 +47,18 @@ def create_database():
         CREATE TABLE IF NOT EXISTS User_stats(
             user_id INTEGER PRIMARY KEY,
             flips INTEGER DEFAULT 0,
-            coins INTEGER DEFAULT 0,
+            heads_currency INTEGER DEFAULT 0,
+            tails_currency INTEGER DEFAULT 0,
             heads_boost INTEGER DEFAULT 0,
             owned_coins INTEGER DEFAULT 1,
             heads_total INTEGER DEFAULT 0,
             tails_total INTEGER DEFAULT 0,
+            selected_heads_chance REAL DEFAULT 50,
+            base_heads_chance REAL DEFAULT 50,
+            effective_heads_chance REAL DEFAULT 50,
+            slider_wiggle_purchases INTEGER DEFAULT 0,
+            flip_multiplier_purchases INTEGER DEFAULT 0,
+            extra_coin_purchases INTEGER DEFAULT 0,
             FOREIGN KEY(user_id) REFERENCES Users(user_id)
         )
     """)
@@ -66,6 +73,37 @@ def create_database():
             FOREIGN KEY(user_id) REFERENCES Users(user_id)
         )
     """)
+
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS SecurityQuestions(
+            security_question_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            question_text TEXT NOT NULL,
+            answer_hash TEXT NOT NULL,
+            FOREIGN KEY(user_id) REFERENCES Users(user_id)
+        )
+    """)
+
+    conn.commit()
+    conn.close()
+
+def add_password_reset_columns():
+    conn = get_conn()
+    cursor = conn.cursor()
+
+    cursor.execute("PRAGMA table_info(Auth)")
+    columns = [column[1] for column in cursor.fetchall()]
+
+    if "reset_token" not in columns:
+        cursor.execute("ALTER TABLE Auth ADD COLUMN reset_token TEXT")
+
+    if "reset_expiry" not in columns:
+        cursor.execute("ALTER TABLE Auth ADD COLUMN reset_expiry DATETIME")
+
+    if "reset_question_id" not in columns:
+        cursor.execute("ALTER TABLE Auth ADD COLUMN reset_question_id INTEGER")
+
     conn.commit()
     conn.close()
 
@@ -78,5 +116,6 @@ def clear_database():
     cur.execute("DELETE FROM Flip_history")
     cur.execute("DELETE FROM User_stats")
     cur.execute("DELETE FROM Users")
+
     conn.commit()
     conn.close()
