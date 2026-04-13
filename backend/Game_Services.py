@@ -82,7 +82,7 @@ def get_user_progression(user_id: int) -> Optional[dict[str, object]]:
         """
         SELECT
             flips,
-            coins,
+            heads_currency,
             tails_currency,
             heads_boost,
             owned_coins,
@@ -114,7 +114,7 @@ def get_user_progression(user_id: int) -> Optional[dict[str, object]]:
     return {
         "user_id": user_id,
         "flips": int(row["flips"] or 0),
-        "heads_currency": round(float(row["coins"] or 0), 2),
+        "heads_currency": round(float(row["heads_currency"] or 0), 2),
         "tails_currency": round(float(row["tails_currency"] or 0), 2),
         "heads_boost": int(row["heads_boost"] or 0),
         "owned_coins": int(row["owned_coins"] or 1),
@@ -186,7 +186,7 @@ def apply_purchase(user_id: int, item: str) -> Optional[dict[str, object]]:
     cursor.execute(
         """
         SELECT
-            coins,
+            heads_currency,
             tails_currency,
             owned_coins,
             selected_heads_chance,
@@ -204,7 +204,7 @@ def apply_purchase(user_id: int, item: str) -> Optional[dict[str, object]]:
         conn.close()
         return None
 
-    current_heads_currency = float(row["coins"] or 0)
+    current_heads_currency = float(row["heads_currency"] or 0)
     current_tails_currency = float(row["tails_currency"] or 0)
     current_selected_heads_chance = int(
         row["selected_heads_chance"] or BASE_HEADS_CHANCE
@@ -242,7 +242,7 @@ def apply_purchase(user_id: int, item: str) -> Optional[dict[str, object]]:
     cursor.execute(
         """
         UPDATE User_stats
-        SET coins = ?,
+        SET heads_currency = ?,
             tails_currency = ?,
             selected_heads_chance = ?,
             slider_wiggle_purchases = ?,
@@ -275,7 +275,7 @@ def apply_flip_results(
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT flips, coins, tails_currency, heads_total, tails_total, flip_multiplier_purchases
+        SELECT flips, heads_currency, tails_currency, heads_total, tails_total, flip_multiplier_purchases
         FROM User_stats
         WHERE user_id = ?
         """,
@@ -292,7 +292,7 @@ def apply_flip_results(
     )
     updated_flips = int(row["flips"] or 0) + requested_flips
     updated_heads_currency = round(
-        float(row["coins"] or 0) + (heads_count * flip_multiplier),
+        float(row["heads_currency"] or 0) + (heads_count * flip_multiplier),
         2,
     )
     updated_tails_currency = round(
@@ -305,7 +305,7 @@ def apply_flip_results(
     cursor.execute(
         """
         UPDATE User_stats
-        SET flips = ?, coins = ?, tails_currency = ?, heads_total = ?, tails_total = ?
+        SET flips = ?, heads_currency = ?, tails_currency = ?, heads_total = ?, tails_total = ?
         WHERE user_id = ?
         """,
         (

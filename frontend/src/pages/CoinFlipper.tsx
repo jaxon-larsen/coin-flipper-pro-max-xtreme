@@ -602,7 +602,7 @@ function CoinFlipper() {
           className="app-logo"
         />
         <div className="header-login-wrapper">
-          {!isAuthed && username && (
+          {isAuthed && username && (
             <span className="welcome-text">Welcome, {username}!</span>
           )}
 

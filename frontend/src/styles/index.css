@@ -258,20 +258,37 @@ input:focus {
 
 /* Login Page */
 .login-container {
+    min-height: 100vh;
     display: flex;
     justify-content: center;
     align-items: center;
-    min-height: 100vh;
-    padding: 20px;
+    padding: 24px 16px;
+    overflow-y: auto;
+    box-sizing: border-box;
 }
 
 .login-box {
     background: #ffffff;
-    padding: 40px;
+    padding: 24px;
     border-radius: 8px;
     width: 100%;
     max-width: 400px;
+    max-height: 90vh;
+    overflow-y: auto;
+    box-sizing: border-box;
     box-shadow: 0 12px 30px rgba(0,0,0,0.25)
+}
+
+.login-box h3 {
+    margin-top: 10px;
+    margin-bottom: 10px;
+    color: #800020;
+}
+.question-navigation {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 12px;
+    gap: 10px;
 }
 
 .login-box h2 {
@@ -347,6 +364,21 @@ input:focus {
     border-color: #800020;
 }
 
+.form-group select {
+    width: 100%;
+    padding: 12px;
+    border: 1px solid #ddd;
+    border-radius: 6px;
+    font-size: 16px;
+    background: #ffffff;
+    cursor: pointer;
+}
+
+.form-group select:focus {
+    border-color: #800020;
+    outline: none;
+}
+
 .error {
     color: #d32f2f;
     font-size: 14px;
@@ -379,6 +411,33 @@ input:focus {
 
 .signup-link a:hover {
     text-decoration: underline;
+}
+
+.progress-wrapper {
+  margin: 12px 0 16px;
+}
+
+.progress-label {
+  margin-bottom: 6px;
+  font-size: 0.95rem;
+  font-weight: 500;
+  color: #333;
+}
+
+.progress-bar {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: #e0e0e0;
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  width: 0;
+  border-radius: 999px;
+  background: #800020;
+  transition: width 0.25s ease-in-out;
 }
 
 @media (max-width: 1080px) {

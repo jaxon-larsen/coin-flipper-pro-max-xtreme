@@ -11,17 +11,18 @@ from fastapi import FastAPI, Query, HTTPException, Cookie, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, EmailStr
 
-from database import create_database, get_conn
-from User_Services import create_user, get_user, login_user
-from hash import validate
+from database import create_database, get_conn, add_password_reset_columns
+from User_Services import create_user, login_user
+from hash import validate, password_hash, blake_hash, clean_input
 from anticheatService import anti_cheat
 from Auth_Services import (
     create_session,
-    validate_session,
     delete_session,
     cleanup_expired_sessions,
     add_session_columns,
     get_user_from_session,
+    create_password_reset_token,
+    get_reset_question_by_token,
 )
 from Game_Services import (
     apply_flip_results,
@@ -33,6 +34,11 @@ from Game_Services import (
 
 import random
 
+import smtplib
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+from dotenv import load_dotenv
+load_dotenv()
 
 AUTH_RATE_LIMIT_WINDOW_SECONDS = 60
 AUTH_RATE_LIMIT_MAX_PER_IP = 10
@@ -47,10 +53,16 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class SecurityQuestionItem(BaseModel):
+    question_text: str 
+    answer: str 
+
+
 class SignupRequests(BaseModel):
     username: str
     email: EmailStr
     password: str
+    security_questions: list[SecurityQuestionItem]
 
 
 class PurchaseRequest(BaseModel):
@@ -68,10 +80,21 @@ class UserResponse(BaseModel):
     created_at: Optional[str] = None
 
 
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str
+    answer: str
+    new_password: str
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     create_database()
     add_session_columns()
+    add_password_reset_columns()
     cleanup_expired_sessions()
     yield
 
@@ -164,6 +187,40 @@ def enforce_auth_rate_limit(request: Request, *, username: Optional[str], action
                 (action, f"user:{normalized_username}"),
                 AUTH_RATE_LIMIT_MAX_PER_USER,
             )
+
+
+def send_password_reset_email(to_email: str, reset_token: str):
+    smtp_host = os.getenv("SMTP_HOST")
+    smtp_port = int(os.getenv("SMTP_PORT", "587"))
+    smtp_user = os.getenv("SMTP_USER")
+    smtp_pass = os.getenv("SMTP_PASS")
+    from_email = os.getenv("SMTP_FROM", smtp_user)
+
+    if not smtp_host or not smtp_user or not smtp_pass:
+        raise RuntimeError("SMTP environment variables are not configured")
+
+    frontend_base_url = os.getenv("FRONTEND_BASE_URL", "http://localhost:5173")
+    reset_link = f"{frontend_base_url}/reset-password?token={reset_token}"
+
+    body = f"""
+You requested a password reset.
+
+Click the link below to continue:
+{reset_link}
+
+If you did not request this, you can ignore this email.
+"""
+
+    msg = MIMEMultipart()
+    msg["Subject"] = "Password Reset Request"
+    msg["From"] = from_email
+    msg["To"] = to_email
+    msg.attach(MIMEText(body, "plain"))
+
+    with smtplib.SMTP(smtp_host, smtp_port) as server:
+        server.starttls()
+        server.login(smtp_user, smtp_pass)
+        server.send_message(msg)
 
 
 @app.get("/api/player/stats")
@@ -346,9 +403,35 @@ def signup(data: SignupRequests, request: Request):
     if not valid:
         raise HTTPException(status_code=400, detail="\n".join(errors))
 
+    if len(data.security_questions) != 5:
+        raise HTTPException(status_code=400, detail="Exactly 5 security questions are required")
+
+    normalized_questions = []
+    seen_questions = set()
+
+    for item in data.security_questions:
+        question_text = item.question_text.strip()
+        answer = item.answer.strip()
+
+        if not question_text or not answer:
+            raise HTTPException(status_code=400, detail="All security questions and answers are required")
+
+        lowered_question = question_text.lower()
+        if lowered_question in seen_questions:
+            raise HTTPException(status_code=400, detail="Security questions must be unique")
+
+        seen_questions.add(lowered_question)
+        normalized_questions.append({
+            "question_text": question_text,
+            "answer": answer,
+        })
+
     try:
         user_id = create_user(
-            username=data.username, password=data.password, email=data.email
+            username=data.username, 
+            password=data.password, 
+            email=data.email,
+            security_questions=normalized_questions,
         )
         return {"message": "User created successfully", "user_id": user_id}
 
@@ -369,3 +452,123 @@ def logout(session_token: Optional[str] = Cookie(None)):
     response = JSONResponse(content={"message": "Logged out successfully"})
     response.delete_cookie("session_token", path="/")
     return response
+
+@app.post("/api/forgot-password")
+def forgot_password(data: ForgotPasswordRequest, request: Request):
+    enforce_auth_rate_limit(request, username=data.email, action="forgot-password")
+
+    conn = get_conn()
+    cursor = conn.cursor()
+    cursor.execute("SELECT user_id, email FROM Users WHERE email = ?", (data.email,))
+    user = cursor.fetchone()
+    conn.close()
+
+    if not user:
+        return {
+            "message": "If that email exists, a password reset link has been generated."
+        }
+
+    try:
+        reset_token = create_password_reset_token(user["user_id"])
+        reset_link = f"http://127.0.0.1:5173/reset-password?token={reset_token}"
+
+        print("\n" + "=" * 70)
+        print("PASSWORD RESET LINK")
+        print(reset_link)
+        print("=" * 70 + "\n")
+
+        return {
+            "message": "Password reset link generated successfully.",
+            "reset_link": reset_link,
+        }
+
+    except Exception as e:
+        print(f"Forgot password error: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to generate password reset link",
+        )
+
+@app.get("/api/reset-password/question")
+def get_reset_password_question(token: str):
+    result = get_reset_question_by_token(token)
+
+    if not result:
+        raise HTTPException(status_code=400, detail="Invalid token")
+
+    if "error" in result:
+        raise HTTPException(status_code=400, detail=result["error"])
+
+    return {
+        "question_text": result["question_text"],
+    }
+
+@app.post("/api/reset-password")
+def reset_password(data: ResetPasswordRequest):
+    conn = get_conn()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT user_id, reset_expiry, reset_question_id
+        FROM Auth
+        WHERE reset_token = ?
+    """, (data.token,))
+    row = cursor.fetchone()
+
+    if not row:
+        conn.close()
+        raise HTTPException(status_code=400, detail="Invalid token")
+
+    if not row["reset_expiry"] or datetime.now() > datetime.fromisoformat(row["reset_expiry"]):
+        conn.close()
+        raise HTTPException(status_code=400, detail="Token expired")
+
+    user_id = row["user_id"]
+    reset_question_id = row["reset_question_id"]
+
+    if not reset_question_id:
+        conn.close()
+        raise HTTPException(status_code=400, detail="Invalid reset state")
+
+    cursor.execute("""
+        SELECT answer_hash
+        FROM SecurityQuestions
+        WHERE security_question_id = ? AND user_id = ?
+    """, (reset_question_id, user_id))
+    question_row = cursor.fetchone()
+
+    if not question_row:
+        conn.close()
+        raise HTTPException(status_code=400, detail="Security question not found")
+
+    submitted_answer_hash = blake_hash(clean_input(data.answer).strip().lower())
+
+    if submitted_answer_hash != question_row["answer_hash"]:
+        conn.close()
+        raise HTTPException(status_code=401, detail="Incorrect security answer")
+
+    valid, errors = validate(data.new_password)
+    if not valid:
+        conn.close()
+        raise HTTPException(status_code=400, detail="\n".join(errors))
+
+    new_hash, new_salt = password_hash(data.new_password)
+
+    cursor.execute("""
+        UPDATE Users
+        SET password_hash = ?, salt = ?
+        WHERE user_id = ?
+    """, (new_hash, new_salt, user_id))
+
+    cursor.execute("""
+    UPDATE Auth
+    SET reset_token = NULL,
+        reset_expiry = NULL,
+        reset_question_id = NULL
+    WHERE user_id = ?
+""", (user_id,))
+
+    conn.commit()
+    conn.close()
+
+    return {"message": "Password reset successful"}

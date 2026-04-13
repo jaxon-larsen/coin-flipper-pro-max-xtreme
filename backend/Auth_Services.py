@@ -1,7 +1,14 @@
 import sqlite3
+import secrets
+import os
 
 from database import get_conn
 from datetime import datetime, timedelta
+
+import smtplib
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+
 
 MAX_LOGIN_ATTEMPTS = 5
 LOCKED_TIME = timedelta(minutes=10)
@@ -135,11 +142,9 @@ def get_user_from_session(session_token: str):
     
     return result['user_id'] if result else None
 
-import secrets
-from datetime import datetime, timedelta
-
-
 SESSION_DURATION = timedelta(hours=1)
+
+RESET_TOKEN_DURATION = timedelta(minutes=15)
 
 def create_session(user_id):
     conn = get_conn()
@@ -167,3 +172,108 @@ def create_session(user_id):
     conn.close()
     
     return session_token
+
+def create_password_reset_token(user_id: int):
+    conn = get_conn()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT security_question_id
+        FROM SecurityQuestions
+        WHERE user_id = ?
+        ORDER BY RANDOM()
+        LIMIT 1
+    """, (user_id,))
+    question_row = cursor.fetchone()
+
+    if not question_row:
+        conn.close()
+        raise ValueError("No security questions found for user")
+
+    reset_token = secrets.token_urlsafe(32)
+    reset_expiry = (datetime.now() + RESET_TOKEN_DURATION).isoformat()
+
+    cursor.execute("""
+        UPDATE Auth
+        SET reset_token = ?, reset_expiry = ?, reset_question_id = ?
+        WHERE user_id = ?
+    """, (
+        reset_token,
+        reset_expiry,
+        question_row["security_question_id"],
+        user_id,
+    ))
+
+    conn.commit()
+    conn.close()
+
+    return reset_token
+
+def get_reset_question_by_token(token: str):
+    if not token:
+        return None
+
+    conn = get_conn()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT
+            Auth.user_id,
+            Auth.reset_expiry,
+            Auth.reset_question_id,
+            SecurityQuestions.question_text
+        FROM Auth
+        JOIN SecurityQuestions
+            ON SecurityQuestions.security_question_id = Auth.reset_question_id
+        WHERE Auth.reset_token = ?
+    """, (token,))
+    row = cursor.fetchone()
+    conn.close()
+
+    if not row:
+        return None
+
+    if not row["reset_expiry"] or datetime.now() > datetime.fromisoformat(row["reset_expiry"]):
+        return {"error": "Token expired"}
+
+    return dict(row)
+
+def clear_password_reset_token(user_id: int):
+    conn = get_conn()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        UPDATE Auth
+        SET reset_token = NULL,
+            reset_expiry = NULL,
+            reset_question_id = NULL
+        WHERE user_id = ?
+    """, (user_id,))
+
+    conn.commit()
+    conn.close()
+
+def get_user_by_email(email: str):
+    conn = get_conn()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT user_id, username, email
+        FROM Users
+        WHERE email = ?
+    """, (email,))
+    row = cursor.fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def get_security_answer_hash(question_id: int, user_id: int):
+    conn = get_conn()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT answer_hash
+        FROM SecurityQuestions
+        WHERE security_question_id = ? AND user_id = ?
+    """, (question_id, user_id))
+    row = cursor.fetchone()
+    conn.close()
+    return row["answer_hash"] if row else None

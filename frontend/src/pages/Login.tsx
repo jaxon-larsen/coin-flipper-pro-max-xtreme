@@ -31,7 +31,7 @@ function Login() {
       const data = await response.json();
 
       if (response.ok) {
-        navigate("/");
+        window.location.href = "/";
       } else {
         setError(data.detail || "Invalid username or password");
       }
@@ -81,6 +81,10 @@ function Login() {
           <button type="submit" disabled={isSubmitting}>
             {isSubmitting ? "Logging in..." : "Login"}
           </button>
+
+          <p className="signup-link">
+            Forgot your password? <Link to="/forgot-password">Reset it</Link>
+          </p>
         </form>
         <button onClick={goBack}>Back</button>
         <p className="signup-link">

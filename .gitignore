@@ -40,3 +40,5 @@ env/
 *.njsproj
 *.sln
 *.sw?
+
+backend/coin_flip_db.db

@@ -12,17 +12,21 @@ from hash import password_hash, blake_hash, validate, clean_input
 # this is what you want to call to get info/make changes to backend from frontend
 # Also not hashes have been added at this point 3/11
 
+def normalize_security_answer(answer: str) -> str:
+    return clean_input(answer).strip().lower()
 
-def create_user(username, password, email):
+
+def create_user(username, password, email, security_questions):
     conn = get_conn()
     cursor = conn.cursor()
     hashed_password, salt = password_hash(password)
     cleaned_username = clean_input(username)
-    # this is temp code that will be chnaged later when hash is added
+    if len(security_questions) != 5:
+        raise ValueError("Need 5 security questions")
 
     try:
         cursor.execute(
-            "INSERT INTO users(username,password_hash,email,salt) VALUES(?,?,?,?)",
+            "INSERT INTO Users(username,password_hash,email,salt) VALUES(?,?,?,?)",
             (cleaned_username, hashed_password, email, salt),  # replace/change later
         )
         user_id = cursor.lastrowid
@@ -30,11 +34,21 @@ def create_user(username, password, email):
         cursor.execute("INSERT INTO User_stats(user_id) VALUES(?)", (user_id,))
         cursor.execute("INSERT INTO Auth (user_id) VALUES(?)", (user_id,))
 
+        for item in security_questions:
+            question_text = item["question_text"].strip()
+            normalized_answer = normalize_security_answer(item["answer"])
+            answer_hash = blake_hash(normalized_answer)
+
+            cursor.execute(
+                """
+                INSERT INTO SecurityQuestions(user_id, question_text, answer_hash)
+                VALUES (?, ?, ?)
+                """, (user_id, question_text, answer_hash))
+            
         conn.commit()
-
         add_session_columns()
-
         return user_id
+
     except sqlite3.IntegrityError as e:
         conn.rollback()
         raise e
