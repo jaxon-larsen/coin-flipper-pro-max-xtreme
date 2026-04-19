@@ -12,6 +12,9 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+# Environment variables
+.env
+
 # Python cache and virtual environments
 __pycache__/
 *.py[cod]

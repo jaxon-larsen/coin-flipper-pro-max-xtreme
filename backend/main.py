@@ -6,7 +6,7 @@ import time
 from typing import Optional
 from datetime import datetime
 from fastapi.responses import JSONResponse
-
+from FactorAuth import authentication_email
 from fastapi import FastAPI, Query, HTTPException, Cookie, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, EmailStr
@@ -89,6 +89,9 @@ class ResetPasswordRequest(BaseModel):
     answer: str
     new_password: str
 
+class OTPRequest(BaseModel):
+    user_id: int
+    otp: str
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -347,25 +350,46 @@ def flip_coin(
         "progression": progression,
     }
 
-
+pending_otp = {}
 @app.post("/api/login")
 def login(data: LoginRequest, request: Request):
     enforce_auth_rate_limit(request, username=data.username, action="login")
-
     user = login_user(data.username, data.password)
-
-    # Check if the result is an error dictionary
-    if user and isinstance(user, dict):
-        if "error" in user:
-            raise HTTPException(status_code=401, detail=user["error"])
-
     if not user:
         raise HTTPException(status_code=401, detail="Invalid login")
 
+    otp, expiry = authentication_email(user["email"])
+    pending_otp[user["user_id"]] = (otp, expiry)
+    return JSONResponse(content={"message": "OTP sent", "user_id": user["user_id"]})
+
+
+
+@app.post("/api/verify-otp")
+def verify_otp(data: OTPRequest, request: Request):
+    entry = pending_otp.get(data.user_id)
+    if not entry:
+        raise HTTPException(status_code=401, detail="No pending OTP")
+
+    otp, expiry = entry
+    if time.time() > expiry:
+        pending_otp.pop(data.user_id, None)
+        raise HTTPException(status_code=401, detail="OTP expired")
+    if data.otp != otp:
+        raise HTTPException(status_code=401, detail="Invalid OTP")
+
+    pending_otp.pop(data.user_id, None)
+    conn = get_conn()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM users WHERE user_id = ?", (data.user_id,))
+    row = cursor.fetchone()
+    conn.close()
+    if not row:
+        raise HTTPException(status_code=401, detail="Invalid login")
+    user = dict(row)
     # Create session
     try:
-        session_token = create_session(user["user_id"])
-    except Exception as e:
+        session_token = create_session(data.user_id)
+    except Exception:
         raise HTTPException(status_code=500, detail="Failed to create session")
 
     # Create response with user data
@@ -391,8 +415,10 @@ def login(data: LoginRequest, request: Request):
         secure=os.getenv("COOKIE_SECURE", "false").lower() == "true",
         path="/",
     )
-
     return response
+
+
+
 
 
 @app.post("/api/signup")
