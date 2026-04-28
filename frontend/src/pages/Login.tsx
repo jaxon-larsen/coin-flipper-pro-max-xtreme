@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
+// Renders the login page and handles OTP verification.
 function Login() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -12,7 +13,7 @@ function Login() {
   const navigate = useNavigate();
 
   /** Submits credentials, then on success shows the OTP input. */
-  const handleLogin = async (e: React.FormEvent) => {
+  const handleLogin = async (e: React.SubmitEvent) => {
     e.preventDefault();
     setError("");
 
@@ -34,10 +35,6 @@ function Login() {
       const data = await response.json();
 
       if (response.ok) {
-        if (data.otp_required === false) {
-          window.location.href = "/";
-          return;
-        }
         setUserId(data.user_id);
         setOtpSent(true);
       } else {
@@ -52,7 +49,7 @@ function Login() {
   };
 
   /** Submits the OTP code to verify and complete login. */
-  const handleVerifyOtp = async (e: React.FormEvent) => {
+  const handleVerifyOtp = async (e: React.SubmitEvent) => {
     e.preventDefault();
     setError("");
 

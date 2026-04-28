@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
+// Renders the reset-password page and submits the new password.
 function ResetPassword() {
   const [searchParams] = useSearchParams();
   const token = searchParams.get("token") || "";
@@ -51,7 +52,7 @@ function ResetPassword() {
     void loadQuestion();
   }, [token]);
 
-  const handleResetPassword = async (e: React.FormEvent) => {
+  const handleResetPassword = async (e: React.SubmitEvent) => {
     e.preventDefault();
     setError("");
     setMessage("");

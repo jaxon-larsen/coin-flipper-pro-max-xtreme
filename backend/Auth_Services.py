@@ -1,20 +1,14 @@
-import sqlite3
 import secrets
-import os
 
 from database import get_conn
 from datetime import datetime, timedelta
 
-import smtplib
-from email.mime.text import MIMEText
-from email.mime.multipart import MIMEMultipart
-
 
 MAX_LOGIN_ATTEMPTS = 5
 LOCKED_TIME = timedelta(minutes=10)
-#SESSION_DURATION = timedelta(hours = 1)
 
-# record login attempts
+
+"""Records a failed login attempt for a user."""
 def record_login_attempts(conn, user_id):
     cursor = conn.cursor()
 
@@ -23,7 +17,9 @@ def record_login_attempts(conn, user_id):
         (datetime.now(), user_id)
     )
     conn.commit()
-# reset_login_attempts
+
+
+"""Clears the failed login counter for a user."""
 def reset_login_attempts(conn, user_id):
     cursor = conn.cursor()
 
@@ -33,9 +29,8 @@ def reset_login_attempts(conn, user_id):
     )
     conn.commit()
 
-    
 
-# lock account
+"""Checks whether a user is still inside the lockout window."""
 def check_account_locked(conn, user_id):
     cursor = conn.cursor()
     
@@ -58,14 +53,11 @@ def check_account_locked(conn, user_id):
     return False
 
 
-#session management
-
-#patch because I dont want to delete database
+"""Adds session columns for older databases that do not have them yet."""
 def add_session_columns():
     conn = get_conn()
     cursor = conn.cursor()
-    
-    # Check if columns exist and add them if they don't
+
     cursor.execute("PRAGMA table_info(Auth)")
     columns = [column[1] for column in cursor.fetchall()]
     
@@ -78,31 +70,11 @@ def add_session_columns():
     conn.commit()
     conn.close()
 
-def validate_session(session_token: str):
-    
-    if not session_token:
-        return None
-    
-    conn = get_conn()
-    cursor = conn.cursor()
-    
-    cursor.execute('''
-        SELECT Users.user_id, Users.username, Users.email, Auth.session_expiry
-        FROM Users
-        JOIN Auth ON Users.user_id = Auth.user_id
-        WHERE Auth.session_token = ? AND Auth.session_expiry > ?
-    ''', (session_token, datetime.now()))
-    
-    session = cursor.fetchone()
-    conn.close()
-    
-    return dict(session) if session else None
-
+"""Deletes the session token for the current session."""
 def delete_session(session_token: str):
-    
     if not session_token:
         return
-    
+
     conn = get_conn()
     cursor = conn.cursor()
     cursor.execute('''
@@ -113,6 +85,7 @@ def delete_session(session_token: str):
     conn.commit()
     conn.close()
 
+"""Removes expired sessions from the database."""
 def cleanup_expired_sessions():
     conn = get_conn()
     cursor = conn.cursor()
@@ -126,10 +99,11 @@ def cleanup_expired_sessions():
     conn.close()
     return rows_affected
 
+"""Returns the user id for a valid session token."""
 def get_user_from_session(session_token: str):
     if not session_token:
         return None
-    
+
     conn = get_conn()
     cursor = conn.cursor()
     cursor.execute('''
@@ -142,26 +116,23 @@ def get_user_from_session(session_token: str):
     
     return result['user_id'] if result else None
 
+RESET_TOKEN_DURATION = timedelta(minutes=15)
 SESSION_DURATION = timedelta(hours=1)
 
-RESET_TOKEN_DURATION = timedelta(minutes=15)
-
+"""Creates a new session token for a user."""
 def create_session(user_id):
     conn = get_conn()
     cursor = conn.cursor()
-    
-    # Generate a secure random token
+
     session_token = secrets.token_urlsafe(32)
     session_expiry = datetime.now() + SESSION_DURATION
-    
-    # First, clear any existing session for this user
+
     cursor.execute('''
         UPDATE Auth 
         SET session_token = NULL, session_expiry = NULL 
         WHERE user_id = ?
     ''', (user_id,))
-    
-    # Create new session
+
     cursor.execute('''
         UPDATE Auth 
         SET session_token = ?, session_expiry = ? 
@@ -173,6 +144,7 @@ def create_session(user_id):
     
     return session_token
 
+"""Creates a short-lived password reset token and selects a security question."""
 def create_password_reset_token(user_id: int):
     conn = get_conn()
     cursor = conn.cursor()
@@ -209,6 +181,7 @@ def create_password_reset_token(user_id: int):
 
     return reset_token
 
+"""Looks up the active reset question for a reset token."""
 def get_reset_question_by_token(token: str):
     if not token:
         return None
@@ -238,6 +211,7 @@ def get_reset_question_by_token(token: str):
 
     return dict(row)
 
+"""Clears the active password reset state for a user."""
 def clear_password_reset_token(user_id: int):
     conn = get_conn()
     cursor = conn.cursor()
@@ -253,6 +227,7 @@ def clear_password_reset_token(user_id: int):
     conn.commit()
     conn.close()
 
+"""Finds a user by email address."""
 def get_user_by_email(email: str):
     conn = get_conn()
     cursor = conn.cursor()
@@ -264,16 +239,3 @@ def get_user_by_email(email: str):
     row = cursor.fetchone()
     conn.close()
     return dict(row) if row else None
-
-
-def get_security_answer_hash(question_id: int, user_id: int):
-    conn = get_conn()
-    cursor = conn.cursor()
-    cursor.execute("""
-        SELECT answer_hash
-        FROM SecurityQuestions
-        WHERE security_question_id = ? AND user_id = ?
-    """, (question_id, user_id))
-    row = cursor.fetchone()
-    conn.close()
-    return row["answer_hash"] if row else None

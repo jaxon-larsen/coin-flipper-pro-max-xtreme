@@ -6,6 +6,9 @@ import {
   useState,
   type ChangeEvent,
   type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
+  type TouchEvent,
 } from "react";
 import { useNavigate } from "react-router-dom";
 import headsImg from "../assets/heads.png";
@@ -26,10 +29,10 @@ import {
 const BASE_FLIP_ANIMATION_MS = 1000;
 const MIN_FLIP_ANIMATION_MS = 100;
 const BASE_BUBBLE_DURATION_MS = 500;
-const BUBBLE_DURATION_STEP_MS = 150;
-const MAX_BUBBLE_DURATION_MS = 10000;
-const DEFAULT_COIN_SIZE = 88;
-const MIN_COIN_SIZE = 40;
+const BUBBLE_DURATION_STEP_MS = 125;
+const MAX_BUBBLE_DURATION_MS = 5000;
+const DEFAULT_COIN_SIZE = 100;
+const MIN_COIN_SIZE = 25;
 const COIN_GRID_GAP = 8;
 const GUEST_TOTALS_KEY = "cfpmx_totals_guest";
 const GUEST_PROGRESSION_KEY = "cfpmx_progress_guest";
@@ -101,13 +104,20 @@ function formatCurrency(value: number) {
 
 /** Calculates slider min/max bounds based on probability-wiggle purchases. */
 function getSliderBounds(sliderWigglePurchases: number) {
-  const wiggle = Math.max(0, sliderWigglePurchases) * 5;
+  const wiggle = Math.max(0, sliderWigglePurchases) * 4;
   return {
     min: clamp(50 - wiggle, 0, 100),
     max: clamp(50 + wiggle, 0, 100),
   };
 }
 
+// Checks whether the slider already spans the full probability range.
+function isSliderRangeMaxed(sliderWigglePurchases: number) {
+  const bounds = getSliderBounds(sliderWigglePurchases);
+  return bounds.min === 0 && bounds.max === 100;
+}
+
+// Calculates the current flip animation duration.
 function getAnimationDurationMs(animationSpeedPurchases: number) {
   const scale = Math.pow(0.9, Math.max(0, animationSpeedPurchases));
   const duration =
@@ -116,6 +126,12 @@ function getAnimationDurationMs(animationSpeedPurchases: number) {
   return Math.round(duration);
 }
 
+// Checks whether animation speed has reached its minimum duration.
+function isAnimationSpeedMaxed(animationSpeedPurchases: number) {
+  return getAnimationDurationMs(animationSpeedPurchases) <= MIN_FLIP_ANIMATION_MS;
+}
+
+// Calculates the current streak bonus multiplier.
 function getStreakMultiplier(
   streakBonusPurchases: number,
   streakIndex: number,
@@ -125,6 +141,7 @@ function getStreakMultiplier(
   return roundTo(1 + purchases * 0.1 * step, 1);
 }
 
+// Calculates how long a streak bubble should stay visible.
 function getBubbleDurationMs(streakIndex: number) {
   const extraDuration = Math.max(0, streakIndex - 1) * BUBBLE_DURATION_STEP_MS;
   return Math.min(
@@ -133,6 +150,7 @@ function getBubbleDurationMs(streakIndex: number) {
   );
 }
 
+// Chooses a coin size that fits the available display area.
 function getFittedCoinSize(
   containerWidth: number,
   containerHeight: number,
@@ -168,6 +186,7 @@ type StreakComputation = {
   tailsStreakBest: number;
 };
 
+// Computes streaks and currency gains for a batch of results.
 function computeStreakResults(
   results: string[],
   flipMultiplier: number,
@@ -233,6 +252,7 @@ function computeStreakResults(
   };
 }
 
+// Renders the main game screen and handles guest and authed play.
 function CoinFlipper() {
   const [error, setError] = useState("");
   const [isFlipping, setIsFlipping] = useState(false);
@@ -252,6 +272,7 @@ function CoinFlipper() {
   const [displayTailsTotal, setDisplayTailsTotal] = useState(0);
   const [lastCurrencyGain, setLastCurrencyGain] =
     useState<LastCurrencyGain | null>(null);
+  const [sliderDraftValue, setSliderDraftValue] = useState(50);
   const [guestProgression, setGuestProgression] = useState<GuestProgression>(
     DEFAULT_GUEST_PROGRESSION,
   );
@@ -360,6 +381,7 @@ function CoinFlipper() {
   }, []);
 
   /** On login, attempts to fetch authenticated user progression. Falls back to guest state if not logged in. */
+  /** Loads progression from the server or falls back to guest state. */
   const hydrateProgression = useCallback(async () => {
     try {
       setIsHydrating(true);
@@ -530,7 +552,12 @@ function CoinFlipper() {
     sliderBounds.min,
     sliderBounds.max,
   );
-  const tailsChance = 100 - headsChance;
+  const displayedHeadsChance = clamp(
+    sliderDraftValue,
+    sliderBounds.min,
+    sliderBounds.max,
+  );
+  const tailsChance = 100 - displayedHeadsChance;
   const maxSelectableFlips = Math.max(1, ownedCoins);
   const currentFlipMultiplier = isAuthed
     ? (progression?.flip_currency_multiplier ?? 1)
@@ -593,14 +620,27 @@ function CoinFlipper() {
   const canAffordProbabilityWiggle =
     headsCurrency >= probabilityWiggleCost.heads &&
     tailsCurrency >= probabilityWiggleCost.tails;
+  const probabilityRangeMaxed = isAuthed
+    ? (progression?.slider_min_heads_chance ?? 50) === 0 &&
+      (progression?.slider_max_heads_chance ?? 50) === 100
+    : isSliderRangeMaxed(guestProgression.sliderWigglePurchases);
   const canAffordFlipMultiplier = tailsCurrency >= flipMultiplierCost.tails;
   const canAffordExtraCoin = headsCurrency >= extraCoinCost.heads;
   const canAffordAnimationSpeed = headsCurrency >= animationSpeedCost.heads;
+  const animationSpeedMaxed = isAnimationSpeedMaxed(
+    currentAnimationSpeedPurchases,
+  );
   const canAffordStreakBonus = tailsCurrency >= streakBonusCost.tails;
   const coinGridStyle = {
     "--coin-size": `${coinVisualSize}px`,
   } as CSSProperties;
+
+  useEffect(() => {
+    setSliderDraftValue(headsChance);
+  }, [headsChance]);
+
   /** Updates probability slider to new heads chance. */
+  /** Updates the saved heads chance for the current player. */
   const commitProbabilityChange = async (nextChance: number) => {
     const boundedChance = clamp(nextChance, sliderBounds.min, sliderBounds.max);
     setError("");
@@ -773,6 +813,9 @@ function CoinFlipper() {
         next.tailsCurrency -= itemCost.tails;
 
         if (item === "probability_wiggle") {
+          if (isSliderRangeMaxed(current.sliderWigglePurchases)) {
+            return current;
+          }
           next.sliderWigglePurchases += 1;
           const bounds = getSliderBounds(next.sliderWigglePurchases);
           next.selectedHeadsChance = clamp(
@@ -792,6 +835,9 @@ function CoinFlipper() {
         }
 
         if (item === "animation_speed") {
+          if (isAnimationSpeedMaxed(current.animationSpeedPurchases)) {
+            return current;
+          }
           next.animationSpeedPurchases += 1;
         }
 
@@ -849,7 +895,41 @@ function CoinFlipper() {
 
   /** Updates probability slider on change event. */
   const sliderHandleChange = (event: ChangeEvent<HTMLInputElement>) => {
-    void commitProbabilityChange(Number(event.target.value));
+    setSliderDraftValue(Number(event.target.value));
+  };
+
+  /** Saves a released slider value to guest state or the backend. */
+  const commitSliderValue = (nextChance: number) => {
+    const boundedChance = clamp(nextChance, sliderBounds.min, sliderBounds.max);
+    if (boundedChance === headsChance) {
+      return;
+    }
+    setSliderDraftValue(boundedChance);
+    void commitProbabilityChange(boundedChance);
+  };
+
+  /** Saves keyboard-driven slider changes. */
+  const sliderHandleKeyUp = (event: KeyboardEvent<HTMLInputElement>) => {
+    const nextChance = Number(event.currentTarget.value);
+    if (
+      event.key.startsWith("Arrow") ||
+      event.key === "Home" ||
+      event.key === "End" ||
+      event.key === "PageUp" ||
+      event.key === "PageDown"
+    ) {
+      commitSliderValue(nextChance);
+    }
+  };
+
+  /** Saves mouse-driven slider changes when dragging ends. */
+  const sliderHandleMouseUp = (event: MouseEvent<HTMLInputElement>) => {
+    commitSliderValue(Number(event.currentTarget.value));
+  };
+
+  /** Saves touch-driven slider changes when dragging ends. */
+  const sliderHandleTouchEnd = (event: TouchEvent<HTMLInputElement>) => {
+    commitSliderValue(Number(event.currentTarget.value));
   };
 
   return (
@@ -905,7 +985,7 @@ function CoinFlipper() {
           <div className="slider-panel">
             <p className="chance-text slider-title">Probability Slider</p>
             <p className="chance-text slider-value">
-              Heads {headsChance}% / Tails {tailsChance}%
+              Heads {displayedHeadsChance}% / Tails {tailsChance}%
             </p>
             <p className="chance-text">
               Range: {sliderBounds.min}% to {sliderBounds.max}%
@@ -915,9 +995,12 @@ function CoinFlipper() {
               min={sliderBounds.min}
               max={sliderBounds.max}
               step={1}
-              value={headsChance}
+              value={displayedHeadsChance}
               disabled={!sliderUnlocked || isHydrating || isUpdatingChance}
               onChange={sliderHandleChange}
+              onMouseUp={sliderHandleMouseUp}
+              onTouchEnd={sliderHandleTouchEnd}
+              onKeyUp={sliderHandleKeyUp}
             />
             {!sliderUnlocked && (
               <p className="chance-text subtle-text">
@@ -1018,12 +1101,18 @@ function CoinFlipper() {
               isPurchasing ||
               isFlipping ||
               isUpdatingChance ||
-              !canAffordAnimationSpeed
+              !canAffordAnimationSpeed ||
+              animationSpeedMaxed
             }
           >
             {SHOP_ITEMS.animation_speed.label} ({animationSpeedCost.heads}{" "}
             Heads)
           </button>
+          {animationSpeedMaxed && (
+            <p className="chance-text subtle-text">
+              Animation speed fully unlocked.
+            </p>
+          )}
           <button
             onClick={() => handlePurchase("flip_multiplier")}
             disabled={
@@ -1053,12 +1142,18 @@ function CoinFlipper() {
               isPurchasing ||
               isFlipping ||
               isUpdatingChance ||
-              !canAffordProbabilityWiggle
+              !canAffordProbabilityWiggle ||
+              probabilityRangeMaxed
             }
           >
             {SHOP_ITEMS.probability_wiggle.label} ({probabilityWiggleCost.heads}{" "}
             Heads + {probabilityWiggleCost.tails} Tails)
           </button>
+          {probabilityRangeMaxed && (
+            <p className="chance-text subtle-text">
+              Probability range fully unlocked.
+            </p>
+          )}
           {!isAuthed && (
             <p className="chance-text subtle-text">
               Guest progress saves locally. Login to sync server-side.

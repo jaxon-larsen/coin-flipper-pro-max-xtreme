@@ -1,25 +1,22 @@
 import sqlite3
 from pathlib import Path
 
-# Always store the SQLite file next to this module (backend/coin_flip_db.db)
 DB_name = str(Path(__file__).resolve().parent / "coin_flip_db.db")
 
 
-# import and call this if you want to connect to the database
+"""Opens a SQLite connection with row access enabled."""
 def get_conn():
     conn = sqlite3.connect(DB_name)
-    conn.execute("PRAGMA foreign_keys = ON")  # makes sure foreign keys work
-    conn.row_factory = (
-        sqlite3.Row
-    )  # when getting values with fetchall instead on users[1] you can do users['user_id']
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.row_factory = sqlite3.Row
     return conn
 
 
+"""Creates the core database tables if they do not exist."""
 def create_database():
     conn = get_conn()
     cur = conn.cursor()
 
-    # Basic tables without over-engineering
     cur.execute(
         """
         CREATE TABLE IF NOT EXISTS Users (
@@ -75,7 +72,6 @@ def create_database():
     """
     )
 
-    # Simple flip history for rate limiting only
     cur.execute(
         """
         CREATE TABLE IF NOT EXISTS Flip_history(
@@ -95,6 +91,7 @@ def create_database():
             user_id INTEGER NOT NULL,
             question_text TEXT NOT NULL,
             answer_hash TEXT NOT NULL,
+            answer_salt TEXT,
             FOREIGN KEY(user_id) REFERENCES Users(user_id)
         )
     """
@@ -104,6 +101,7 @@ def create_database():
     conn.close()
 
 
+"""Adds any missing user-stats columns for older databases."""
 def add_user_stats_columns():
     conn = get_conn()
     cursor = conn.cursor()
@@ -140,6 +138,7 @@ def add_user_stats_columns():
     conn.close()
 
 
+"""Adds password reset columns for older auth tables."""
 def add_password_reset_columns():
     conn = get_conn()
     cursor = conn.cursor()
@@ -160,12 +159,27 @@ def add_password_reset_columns():
     conn.close()
 
 
-# ONLY FOR TESTING COMMENT OUT AFTER YOU ARE DONE
+"""Adds the answer-salt column for older security-question tables."""
+def add_security_question_columns():
+    conn = get_conn()
+    cursor = conn.cursor()
+
+    cursor.execute("PRAGMA table_info(SecurityQuestions)")
+    columns = [column[1] for column in cursor.fetchall()]
+
+    if "answer_salt" not in columns:
+        cursor.execute("ALTER TABLE SecurityQuestions ADD COLUMN answer_salt TEXT")
+
+    conn.commit()
+    conn.close()
+
+"""Clears all application tables for test resets."""
 def clear_database():
     conn = get_conn()
     cur = conn.cursor()
     cur.execute("DELETE FROM Auth")
     cur.execute("DELETE FROM Flip_history")
+    cur.execute("DELETE FROM SecurityQuestions")
     cur.execute("DELETE FROM User_stats")
     cur.execute("DELETE FROM Users")
 

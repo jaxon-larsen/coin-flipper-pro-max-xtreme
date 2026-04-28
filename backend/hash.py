@@ -48,6 +48,7 @@ _pass.get_messages.restype = ctypes.POINTER(ctypes.c_char_p)
 _error_messages = _pass.get_messages()
 # when checking passwords the salt needs to be set to the salt of the username that's being checked against
 # non-deterministic without salt
+# Hashes a password and optionally reuses a provided salt.
 def password_hash(password: str, set_salt: str = ""):
     no_set_salt_bool = True
     salt_bytes = None
@@ -80,6 +81,7 @@ def password_hash(password: str, set_salt: str = ""):
 
 
 # deterministic
+# Returns a deterministic BLAKE hash for a message.
 def blake_hash(message: str, bytes_returned: int = 16):
     message_bytes = message.encode()
     hashed_val = _hasher.BLAKEhash(
@@ -89,11 +91,13 @@ def blake_hash(message: str, bytes_returned: int = 16):
     )
     return bytes(hashed_val[i] for i in range(bytes_returned)).hex()
 
+# Removes unsupported characters from input text.
 def clean_input(dirtyinput:str):
     cleanedinput = ctypes.create_string_buffer(len(dirtyinput) + 1)
     _pass.cleaninput(dirtyinput.encode(), len(dirtyinput), cleanedinput)
     return cleanedinput.value.decode()
 
+# Validates a password against the native password rules.
 def validate(password:str):
     password = clean_input(password)
     valid = _pass.validate_password(password.encode(), len(password))
@@ -103,6 +107,7 @@ def validate(password:str):
             error_messages.append(_error_messages[i].decode())
     return valid.valid, error_messages
 
+# Returns the minimum allowed password length.
 def get_min_input_len():
     min_input_len = _pass.min_input_len()
     return min_input_len

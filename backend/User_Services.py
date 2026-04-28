@@ -5,18 +5,16 @@ from Auth_Services import (
     check_account_locked,
     record_login_attempts,
     reset_login_attempts,
-    add_session_columns,
 )
-from hash import password_hash, blake_hash, validate, clean_input
-
-# this is what you want to call to get info/make changes to backend from frontend
-# Also not hashes have been added at this point 3/11
+from hash import password_hash, clean_input
 
 
+"""Normalizes a security answer before it is stored or compared."""
 def normalize_security_answer(answer: str) -> str:
     return clean_input(answer).strip().lower()
 
 
+"""Creates a user account with stats, auth data, and security questions."""
 def create_user(username, password, email, security_questions):
     conn = get_conn()
     cursor = conn.cursor()
@@ -38,18 +36,17 @@ def create_user(username, password, email, security_questions):
         for item in security_questions:
             question_text = item["question_text"].strip()
             normalized_answer = normalize_security_answer(item["answer"])
-            answer_hash = blake_hash(normalized_answer)
+            answer_hash, answer_salt = password_hash(normalized_answer)
 
             cursor.execute(
                 """
-                INSERT INTO SecurityQuestions(user_id, question_text, answer_hash)
-                VALUES (?, ?, ?)
+                INSERT INTO SecurityQuestions(user_id, question_text, answer_hash, answer_salt)
+                VALUES (?, ?, ?, ?)
                 """,
-                (user_id, question_text, answer_hash),
+                (user_id, question_text, answer_hash, answer_salt),
             )
 
         conn.commit()
-        add_session_columns()
         return user_id
 
     except sqlite3.IntegrityError as e:
@@ -58,8 +55,7 @@ def create_user(username, password, email, security_questions):
     finally:
         conn.close()
 
-
-# gets user info
+"""Returns a user record by username."""
 def get_user(username):
     conn = get_conn()
     cursor = conn.cursor()
@@ -70,9 +66,7 @@ def get_user(username):
 
     return dict(user) if user else None
 
-
-# password hash insert here later
-# I have it returning user info rn to confirm login but will probably chnage later
+"""Verifies login credentials and returns the user on success."""
 def login_user(username, password):
     conn = get_conn()
     cursor = conn.cursor()
@@ -98,13 +92,12 @@ def login_user(username, password):
 
     reset_login_attempts(conn, user_id)
 
-    # Return the user as a dictionary without the error key
     user_dict = dict(user)
     conn.close()
     return user_dict
 
 
-# gets user stats with username
+"""Returns the stored stats for a user."""
 def get_user_stats(username):
     conn = get_conn()
     cursor = conn.cursor()

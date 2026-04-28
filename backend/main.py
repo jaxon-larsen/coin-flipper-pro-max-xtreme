@@ -15,6 +15,7 @@ from database import (
     create_database,
     get_conn,
     add_password_reset_columns,
+    add_security_question_columns,
     add_user_stats_columns,
 )
 from User_Services import create_user, login_user
@@ -79,13 +80,6 @@ class ProbabilityRequest(BaseModel):
     selected_heads_chance: int
 
 
-class UserResponse(BaseModel):
-    user_id: int
-    username: str
-    email: str
-    created_at: Optional[str] = None
-
-
 class ForgotPasswordRequest(BaseModel):
     email: EmailStr
 
@@ -106,6 +100,7 @@ async def lifespan(_: FastAPI):
     create_database()
     add_session_columns()
     add_password_reset_columns()
+    add_security_question_columns()
     add_user_stats_columns()
     cleanup_expired_sessions()
     yield
@@ -123,6 +118,7 @@ app.add_middleware(
 )
 
 
+"""Reads a progression field as a float or raises an error."""
 def require_progression_float(progression: dict, key: str) -> float:
     value = progression.get(key)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -130,6 +126,7 @@ def require_progression_float(progression: dict, key: str) -> float:
     return float(value)
 
 
+"""Reads a progression field as an integer or raises an error."""
 def require_progression_int(progression: dict, key: str) -> int:
     value = progression.get(key)
     if isinstance(value, bool):
@@ -141,6 +138,7 @@ def require_progression_int(progression: dict, key: str) -> int:
     raise HTTPException(status_code=500, detail=f"Invalid progression field: {key}")
 
 
+"""Adds the username to a progression payload."""
 def attach_username_to_progression(progression: dict) -> dict:
     conn = get_conn()
     cursor = conn.cursor()
@@ -158,17 +156,20 @@ def attach_username_to_progression(progression: dict) -> dict:
     return progression
 
 
+"""Clears the in-memory auth rate-limit state."""
 def reset_auth_rate_limits() -> None:
     with _AUTH_RATE_LIMIT_LOCK:
         _AUTH_RATE_LIMITS.clear()
 
 
+"""Returns the best available client IP for rate limiting."""
 def _get_client_ip(request: Request) -> str:
     if request.client and request.client.host:
         return request.client.host
     return "unknown"
 
 
+"""Applies a single in-memory rate-limit bucket."""
 def _enforce_rate_limit(bucket_key: tuple[str, str], limit: int) -> None:
     now = time.monotonic()
     window_start = now - AUTH_RATE_LIMIT_WINDOW_SECONDS
@@ -188,6 +189,7 @@ def _enforce_rate_limit(bucket_key: tuple[str, str], limit: int) -> None:
         request_times.append(now)
 
 
+"""Applies auth rate limits by IP and by user identifier."""
 def enforce_auth_rate_limit(
     request: Request, *, username: Optional[str], action: str
 ) -> None:
@@ -203,6 +205,7 @@ def enforce_auth_rate_limit(
             )
 
 
+"""Sends a password reset email with the reset link."""
 def send_password_reset_email(to_email: str, reset_token: str):
     smtp_host = os.getenv("SMTP_HOST")
     smtp_port = int(os.getenv("SMTP_PORT", "587"))
@@ -238,6 +241,7 @@ If you did not request this, you can ignore this email.
 
 
 @app.get("/api/player/stats")
+# Returns the current player's progression.
 def player_stats(session_token: Optional[str] = Cookie(None)):
     user_id = get_user_from_session(session_token) if session_token else None
     if not user_id:
@@ -251,6 +255,7 @@ def player_stats(session_token: Optional[str] = Cookie(None)):
 
 
 @app.post("/api/player/purchase")
+# Processes a shop purchase for the logged-in user.
 def purchase_item(data: PurchaseRequest, session_token: Optional[str] = Cookie(None)):
     user_id = get_user_from_session(session_token) if session_token else None
     if not user_id:
@@ -274,6 +279,7 @@ def purchase_item(data: PurchaseRequest, session_token: Optional[str] = Cookie(N
 
 
 @app.post("/api/player/probability")
+# Updates the saved heads probability for the logged-in user.
 def update_probability(
     data: ProbabilityRequest, session_token: Optional[str] = Cookie(None)
 ):
@@ -296,11 +302,13 @@ def update_probability(
 
 
 @app.get("/api/shop-config")
+# Returns the server-side shop configuration.
 def shop_config():
     return {"items": SHOP_ITEMS}
 
 
 @app.get("/api/flip")
+# Performs one or more coin flips and updates progression.
 def flip_coin(
     flip_count: int = Query(1, ge=1),
     session_token: Optional[str] = Cookie(None),
@@ -375,6 +383,7 @@ pending_otp = {}
 
 
 @app.post("/api/login")
+# Starts login by verifying credentials and emailing an OTP.
 def login(data: LoginRequest, request: Request):
     enforce_auth_rate_limit(request, username=data.username, action="login")
     user = login_user(data.username, data.password)
@@ -385,34 +394,11 @@ def login(data: LoginRequest, request: Request):
 
     try:
         otp, expiry = authentication_email(user["email"])
-    except RuntimeError:
-        try:
-            session_token = create_session(user["user_id"])
-        except Exception:
-            raise HTTPException(status_code=500, detail="Failed to create session")
-
-        response = JSONResponse(
-            content={
-                "message": "Login successful",
-                "otp_required": False,
-                "user": {
-                    "user_id": user["user_id"],
-                    "username": user["username"],
-                    "email": user["email"],
-                },
-            }
+    except Exception:
+        raise HTTPException(
+            status_code=503,
+            detail="Unable to send verification code. Please try again later.",
         )
-        response.set_cookie(
-            key="session_token",
-            value=session_token,
-            httponly=True,
-            max_age=3600,
-            expires=3600,
-            samesite="lax",
-            secure=os.getenv("COOKIE_SECURE", "false").lower() == "true",
-            path="/",
-        )
-        return response
 
     pending_otp[user["user_id"]] = (otp, expiry)
     return JSONResponse(
@@ -425,7 +411,9 @@ def login(data: LoginRequest, request: Request):
 
 
 @app.post("/api/verify-otp")
+# Verifies an OTP code and creates a session.
 def verify_otp(data: OTPRequest, request: Request):
+    enforce_auth_rate_limit(request, username=str(data.user_id), action="verify-otp")
     entry = pending_otp.get(data.user_id)
     if not entry:
         raise HTTPException(status_code=401, detail="No pending OTP")
@@ -479,6 +467,7 @@ def verify_otp(data: OTPRequest, request: Request):
 
 
 @app.post("/api/signup")
+# Creates a new user account.
 def signup(data: SignupRequests, request: Request):
     enforce_auth_rate_limit(request, username=data.username, action="signup")
 
@@ -537,6 +526,7 @@ def signup(data: SignupRequests, request: Request):
 
 
 @app.post("/api/logout")
+# Logs out the current session.
 def logout(session_token: Optional[str] = Cookie(None)):
     if session_token:
         delete_session(session_token)
@@ -547,8 +537,10 @@ def logout(session_token: Optional[str] = Cookie(None)):
 
 
 @app.post("/api/forgot-password")
+# Starts the password reset flow for an email address.
 def forgot_password(data: ForgotPasswordRequest, request: Request):
     enforce_auth_rate_limit(request, username=data.email, action="forgot-password")
+    generic_message = "If that email exists, a password reset link has been sent."
 
     conn = get_conn()
     cursor = conn.cursor()
@@ -557,33 +549,23 @@ def forgot_password(data: ForgotPasswordRequest, request: Request):
     conn.close()
 
     if not user:
-        return {
-            "message": "If that email exists, a password reset link has been generated."
-        }
+        return {"message": generic_message}
 
     try:
         reset_token = create_password_reset_token(user["user_id"])
-        reset_link = f"http://127.0.0.1:5173/reset-password?token={reset_token}"
+        send_password_reset_email(user["email"], reset_token)
 
-        print("\n" + "=" * 70)
-        print("PASSWORD RESET LINK")
-        print(reset_link)
-        print("=" * 70 + "\n")
+        return {"message": generic_message}
 
-        return {
-            "message": "Password reset link generated successfully.",
-            "reset_link": reset_link,
-        }
-
-    except Exception as e:
-        print(f"Forgot password error: {e}")
+    except Exception:
         raise HTTPException(
             status_code=500,
-            detail="Failed to generate password reset link",
+            detail="Failed to send password reset email",
         )
 
 
 @app.get("/api/reset-password/question")
+# Returns the security question for a valid reset token.
 def get_reset_password_question(token: str):
     result = get_reset_question_by_token(token)
 
@@ -599,7 +581,9 @@ def get_reset_password_question(token: str):
 
 
 @app.post("/api/reset-password")
-def reset_password(data: ResetPasswordRequest):
+# Resets a password after verifying the reset token and security answer.
+def reset_password(data: ResetPasswordRequest, request: Request):
+    enforce_auth_rate_limit(request, username=data.token, action="reset-password")
     conn = get_conn()
     cursor = conn.cursor()
 
@@ -632,7 +616,7 @@ def reset_password(data: ResetPasswordRequest):
 
     cursor.execute(
         """
-        SELECT answer_hash
+        SELECT answer_hash, answer_salt
         FROM SecurityQuestions
         WHERE security_question_id = ? AND user_id = ?
     """,
@@ -644,7 +628,12 @@ def reset_password(data: ResetPasswordRequest):
         conn.close()
         raise HTTPException(status_code=400, detail="Security question not found")
 
-    submitted_answer_hash = blake_hash(clean_input(data.answer).strip().lower())
+    normalized_answer = clean_input(data.answer).strip().lower()
+    stored_answer_salt = question_row["answer_salt"]
+    if stored_answer_salt:
+        submitted_answer_hash = password_hash(normalized_answer, stored_answer_salt)
+    else:
+        submitted_answer_hash = blake_hash(normalized_answer)
 
     if submitted_answer_hash != question_row["answer_hash"]:
         conn.close()
@@ -671,7 +660,9 @@ def reset_password(data: ResetPasswordRequest):
     UPDATE Auth
     SET reset_token = NULL,
         reset_expiry = NULL,
-        reset_question_id = NULL
+        reset_question_id = NULL,
+        session_token = NULL,
+        session_expiry = NULL
     WHERE user_id = ?
 """,
         (user_id,),

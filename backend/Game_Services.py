@@ -6,8 +6,10 @@ from typing import Optional, TypedDict
 from database import get_conn
 
 BASE_HEADS_CHANCE = 50
-SLIDER_STEP_PERCENT = 5
-MAX_HEADS_CHANCE = 95
+SLIDER_STEP_PERCENT = 2
+BASE_FLIP_ANIMATION_MS = 1000
+MIN_FLIP_ANIMATION_MS = 100
+ANIMATION_SPEED_SCALE = 0.9
 
 
 class ShopItemConfig(TypedDict):
@@ -65,6 +67,9 @@ ITEM_PURCHASE_COLUMNS = {
 }
 
 
+"""Calculates the unlocked slider bounds for a user."""
+
+
 def get_slider_bounds(wiggle_purchases: int) -> tuple[int, int]:
     wiggle_amount = max(0, wiggle_purchases) * SLIDER_STEP_PERCENT
     return max(0, BASE_HEADS_CHANCE - wiggle_amount), min(
@@ -72,18 +77,58 @@ def get_slider_bounds(wiggle_purchases: int) -> tuple[int, int]:
     )
 
 
+"""Checks whether the probability slider already spans the full range."""
+
+
+def is_slider_range_maxed(wiggle_purchases: int) -> bool:
+    slider_min_heads_chance, slider_max_heads_chance = get_slider_bounds(
+        wiggle_purchases
+    )
+    return slider_min_heads_chance == 0 and slider_max_heads_chance == 100
+
+
+"""Calculates the current flip animation duration from upgrade count."""
+
+
+def get_animation_duration_ms(animation_speed_purchases: int) -> int:
+    scale = ANIMATION_SPEED_SCALE ** max(0, animation_speed_purchases)
+    duration = MIN_FLIP_ANIMATION_MS + (
+        (BASE_FLIP_ANIMATION_MS - MIN_FLIP_ANIMATION_MS) * scale
+    )
+    return round(duration)
+
+
+"""Checks whether animation speed is already fully unlocked."""
+
+
+def is_animation_speed_maxed(animation_speed_purchases: int) -> bool:
+    return get_animation_duration_ms(animation_speed_purchases) <= MIN_FLIP_ANIMATION_MS
+
+
+"""Clamps the selected heads chance to a valid percentage."""
+
+
 def get_effective_heads_chance(selected_heads_chance: int) -> int:
     return max(0, min(100, selected_heads_chance))
+
+
+"""Calculates the flip currency multiplier from purchases."""
 
 
 def get_flip_currency_multiplier(flip_multiplier_purchases: int) -> float:
     return round(1 + (max(0, flip_multiplier_purchases) * 0.1), 1)
 
 
+"""Calculates the streak bonus multiplier for a flip."""
+
+
 def get_streak_multiplier(streak_bonus_purchases: int, streak_index: int) -> float:
     purchases = max(0, streak_bonus_purchases)
     streak_step = max(0, streak_index - 1)
     return round(1 + (purchases * 0.1 * streak_step), 1)
+
+
+"""Calculates the current cost of a shop item."""
 
 
 def get_item_cost(item_config: ShopItemConfig, purchase_count: int) -> tuple[int, int]:
@@ -95,6 +140,9 @@ def get_item_cost(item_config: ShopItemConfig, purchase_count: int) -> tuple[int
     heads_cost = int(math.ceil(base_heads * scale)) if base_heads else 0
     tails_cost = int(math.ceil(base_tails * scale)) if base_tails else 0
     return heads_cost, tails_cost
+
+
+"""Builds the progression payload for a user."""
 
 
 def get_user_progression(user_id: int) -> Optional[dict[str, object]]:
@@ -131,7 +179,11 @@ def get_user_progression(user_id: int) -> Optional[dict[str, object]]:
     if not row:
         return None
 
-    selected_heads_chance = int(row["selected_heads_chance"] or BASE_HEADS_CHANCE)
+    selected_heads_chance = (
+        int(row["selected_heads_chance"])
+        if row["selected_heads_chance"] is not None
+        else BASE_HEADS_CHANCE
+    )
     slider_wiggle_purchases = int(row["slider_wiggle_purchases"] or 0)
     flip_multiplier_purchases = int(row["flip_multiplier_purchases"] or 0)
     extra_coin_purchases = int(row["extra_coin_purchases"] or 0)
@@ -175,6 +227,9 @@ def get_user_progression(user_id: int) -> Optional[dict[str, object]]:
     }
 
 
+"""Updates the user's selected heads chance within unlocked bounds."""
+
+
 def set_selected_heads_chance(
     user_id: int, selected_heads_chance: int
 ) -> Optional[dict[str, object]]:
@@ -214,6 +269,9 @@ def set_selected_heads_chance(
     return get_user_progression(user_id)
 
 
+"""Applies a shop purchase and returns updated progression."""
+
+
 def apply_purchase(user_id: int, item: str) -> Optional[dict[str, object]]:
     item_config = SHOP_ITEMS.get(item)
     if not item_config:
@@ -248,8 +306,10 @@ def apply_purchase(user_id: int, item: str) -> Optional[dict[str, object]]:
 
     current_heads_currency = float(row["heads_currency"] or 0)
     current_tails_currency = float(row["tails_currency"] or 0)
-    current_selected_heads_chance = int(
-        row["selected_heads_chance"] or BASE_HEADS_CHANCE
+    current_selected_heads_chance = (
+        int(row["selected_heads_chance"])
+        if row["selected_heads_chance"] is not None
+        else BASE_HEADS_CHANCE
     )
     current_purchase_count = int(row[purchase_column] or 0)
     heads_cost, tails_cost = get_item_cost(item_config, current_purchase_count)
@@ -269,6 +329,9 @@ def apply_purchase(user_id: int, item: str) -> Optional[dict[str, object]]:
     streak_bonus_purchases = int(row["streak_bonus_purchases"] or 0)
 
     if item == "probability_wiggle":
+        if is_slider_range_maxed(slider_wiggle_purchases):
+            conn.close()
+            raise PermissionError("Probability range is already fully unlocked")
         slider_wiggle_purchases += 1
         slider_min_heads_chance, slider_max_heads_chance = get_slider_bounds(
             slider_wiggle_purchases
@@ -283,6 +346,9 @@ def apply_purchase(user_id: int, item: str) -> Optional[dict[str, object]]:
         extra_coin_purchases += 1
         new_owned_coins += 1
     elif item == "animation_speed":
+        if is_animation_speed_maxed(animation_speed_purchases):
+            conn.close()
+            raise PermissionError("Animation speed is already fully unlocked")
         animation_speed_purchases += 1
     elif item == "streak_bonus":
         streak_bonus_purchases += 1
@@ -318,6 +384,9 @@ def apply_purchase(user_id: int, item: str) -> Optional[dict[str, object]]:
     conn.close()
 
     return get_user_progression(user_id)
+
+
+"""Applies flip results to stored totals, currency, and streaks."""
 
 
 def apply_flip_results(

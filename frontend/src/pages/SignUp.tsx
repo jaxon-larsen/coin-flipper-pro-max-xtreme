@@ -13,6 +13,7 @@ type PasswordValidationDetail = {
   min_length?: number;
 };
 
+// Renders the signup page and collects security questions.
 function SignUp() {
   const navigate = useNavigate();
   const [username, setUsername] = useState("");

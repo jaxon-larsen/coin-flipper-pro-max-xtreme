@@ -7,10 +7,10 @@ MIN_FLIP_ANIMATION_MS = 100
 ANIMATION_SPEED_SCALE = 0.9
 RATE_LIMIT_WINDOW_MINUTES = 1
 RATE_LIMIT_TOLERANCE = 1.25
-MAX_FLIPS_PER_REQUEST = 100
 
 
 class AntiCheatservice:
+    """Calculates the animation time for a user's current upgrades."""
     def _get_animation_duration_ms(self, animation_speed_purchases: int) -> int:
         scale = ANIMATION_SPEED_SCALE ** max(0, animation_speed_purchases)
         duration = MIN_FLIP_ANIMATION_MS + (
@@ -18,6 +18,7 @@ class AntiCheatservice:
         )
         return round(duration)
 
+    """Builds the current flip rate limit for a user."""
     def _get_rate_limit(self, user_id: int) -> dict[str, int]:
         conn = get_conn()
         cursor = conn.cursor()
@@ -52,11 +53,10 @@ class AntiCheatservice:
             "flips_per_minute": flips_per_minute,
         }
 
+    """Checks whether a flip request stays inside the current limit."""
     def validate_flips(self, user_id: int, num_flips: int) -> tuple[bool, str]:
         if num_flips <= 0:
             return False, "Number of flips must be positive"
-        if num_flips > MAX_FLIPS_PER_REQUEST:
-            return False, f"Maximum {MAX_FLIPS_PER_REQUEST} flips per request"
 
         rate_limit = self._get_rate_limit(user_id)
 
@@ -90,9 +90,11 @@ class AntiCheatservice:
 
         return True, "OK"
 
+    """Validates an incoming flip request."""
     def validate_flip_request(self, user_id: int, num_flips: int) -> tuple[bool, str]:
         return self.validate_flips(user_id, num_flips)
 
+    """Records a successful flip request for later rate limiting."""
     def record_flips(self, user_id: int, num_flips: int):
         conn = get_conn()
         cursor = conn.cursor()

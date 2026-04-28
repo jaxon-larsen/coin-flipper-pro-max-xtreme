@@ -1,19 +1,18 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 
+// Renders the forgot-password page and submits reset requests.
 function ForgotPassword() {
   const [email, setEmail] = useState("");
   const [message, setMessage] = useState("");
-  const [resetLink, setResetLink] = useState("");
   const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const navigate = useNavigate();
 
-  const handleForgotPassword = async (e: React.FormEvent) => {
+  const handleForgotPassword = async (e: React.SubmitEvent) => {
     e.preventDefault();
     setError("");
     setMessage("");
-    setResetLink("");
 
     if (!email.trim()) {
       setError("Email is required");
@@ -41,12 +40,8 @@ function ForgotPassword() {
 
       setMessage(
         data.message ||
-          "If that email exists, a password reset link has been generated.",
+          "If that email exists, a password reset link has been sent.",
       );
-
-      if (data.reset_link) {
-        setResetLink(data.reset_link);
-      }
     } catch (err) {
       console.error(err);
       setError("Failed to connect to server");
@@ -77,17 +72,8 @@ function ForgotPassword() {
           {error && <p className="error">{error}</p>}
           {message && <p>{message}</p>}
 
-          {resetLink && (
-            <div className="form-group">
-              <label>Reset Link:</label>
-              <p>
-                <a href={resetLink}>{resetLink}</a>
-              </p>
-            </div>
-          )}
-
           <button type="submit" disabled={isSubmitting}>
-            {isSubmitting ? "Generating..." : "Generate Reset Link"}
+            {isSubmitting ? "Sending..." : "Send Reset Link"}
           </button>
         </form>
 
