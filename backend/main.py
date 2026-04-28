@@ -11,7 +11,12 @@ from fastapi import FastAPI, Query, HTTPException, Cookie, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, EmailStr
 
-from database import create_database, get_conn, add_password_reset_columns
+from database import (
+    create_database,
+    get_conn,
+    add_password_reset_columns,
+    add_user_stats_columns,
+)
 from User_Services import create_user, login_user
 from hash import validate, password_hash, blake_hash, clean_input
 from anticheatService import anti_cheat
@@ -38,6 +43,7 @@ import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from dotenv import load_dotenv
+
 load_dotenv()
 
 AUTH_RATE_LIMIT_WINDOW_SECONDS = 60
@@ -54,8 +60,8 @@ class LoginRequest(BaseModel):
 
 
 class SecurityQuestionItem(BaseModel):
-    question_text: str 
-    answer: str 
+    question_text: str
+    answer: str
 
 
 class SignupRequests(BaseModel):
@@ -89,15 +95,18 @@ class ResetPasswordRequest(BaseModel):
     answer: str
     new_password: str
 
+
 class OTPRequest(BaseModel):
     user_id: int
     otp: str
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     create_database()
     add_session_columns()
     add_password_reset_columns()
+    add_user_stats_columns()
     cleanup_expired_sessions()
     yield
 
@@ -179,7 +188,9 @@ def _enforce_rate_limit(bucket_key: tuple[str, str], limit: int) -> None:
         request_times.append(now)
 
 
-def enforce_auth_rate_limit(request: Request, *, username: Optional[str], action: str) -> None:
+def enforce_auth_rate_limit(
+    request: Request, *, username: Optional[str], action: str
+) -> None:
     client_ip = _get_client_ip(request)
     _enforce_rate_limit((action, f"ip:{client_ip}"), AUTH_RATE_LIMIT_MAX_PER_IP)
 
@@ -307,7 +318,7 @@ def flip_coin(
             progression, "effective_heads_chance"
         )
         max_allowed_flips = require_progression_int(progression, "owned_coins")
-        
+
         # Validate rate limit w/o recording yet
         is_valid, error_message = anti_cheat.validate_flip_request(user_id, flip_count)
         if not is_valid:
@@ -329,13 +340,19 @@ def flip_coin(
     heads_count = sum(1 for outcome in results if outcome == "Heads")
     tails_count = flip_count - heads_count
     progression = None
-    
+    heads_currency_gain = 0.0
+    tails_currency_gain = 0.0
+    streak_indices: list[int] = []
+
     if user_id:
         # Update stats
-        progression = apply_flip_results(user_id, flip_count, heads_count, tails_count)
-        if progression:
+        flip_results = apply_flip_results(user_id, flip_count, results)
+        if flip_results:
+            progression, heads_currency_gain, tails_currency_gain, streak_indices = (
+                flip_results
+            )
             progression = attach_username_to_progression(progression)
-        
+
         # Record the successful flips for limiting requests
         anti_cheat.record_flips(user_id, flip_count)
     return {
@@ -346,22 +363,65 @@ def flip_coin(
         "tails_count": tails_count,
         "heads_total": progression["heads_total"] if progression else heads_count,
         "tails_total": progression["tails_total"] if progression else tails_count,
+        "heads_currency_gain": heads_currency_gain,
+        "tails_currency_gain": tails_currency_gain,
+        "streak_indices": streak_indices,
         "effective_heads_chance": effective_heads_chance,
         "progression": progression,
     }
 
+
 pending_otp = {}
+
+
 @app.post("/api/login")
 def login(data: LoginRequest, request: Request):
     enforce_auth_rate_limit(request, username=data.username, action="login")
     user = login_user(data.username, data.password)
     if not user:
         raise HTTPException(status_code=401, detail="Invalid login")
+    if "error" in user:
+        raise HTTPException(status_code=401, detail=user["error"])
 
-    otp, expiry = authentication_email(user["email"])
+    try:
+        otp, expiry = authentication_email(user["email"])
+    except RuntimeError:
+        try:
+            session_token = create_session(user["user_id"])
+        except Exception:
+            raise HTTPException(status_code=500, detail="Failed to create session")
+
+        response = JSONResponse(
+            content={
+                "message": "Login successful",
+                "otp_required": False,
+                "user": {
+                    "user_id": user["user_id"],
+                    "username": user["username"],
+                    "email": user["email"],
+                },
+            }
+        )
+        response.set_cookie(
+            key="session_token",
+            value=session_token,
+            httponly=True,
+            max_age=3600,
+            expires=3600,
+            samesite="lax",
+            secure=os.getenv("COOKIE_SECURE", "false").lower() == "true",
+            path="/",
+        )
+        return response
+
     pending_otp[user["user_id"]] = (otp, expiry)
-    return JSONResponse(content={"message": "OTP sent", "user_id": user["user_id"]})
-
+    return JSONResponse(
+        content={
+            "message": "OTP sent",
+            "user_id": user["user_id"],
+            "otp_required": True,
+        }
+    )
 
 
 @app.post("/api/verify-otp")
@@ -418,9 +478,6 @@ def verify_otp(data: OTPRequest, request: Request):
     return response
 
 
-
-
-
 @app.post("/api/signup")
 def signup(data: SignupRequests, request: Request):
     enforce_auth_rate_limit(request, username=data.username, action="signup")
@@ -430,7 +487,9 @@ def signup(data: SignupRequests, request: Request):
         raise HTTPException(status_code=400, detail="\n".join(errors))
 
     if len(data.security_questions) != 5:
-        raise HTTPException(status_code=400, detail="Exactly 5 security questions are required")
+        raise HTTPException(
+            status_code=400, detail="Exactly 5 security questions are required"
+        )
 
     normalized_questions = []
     seen_questions = set()
@@ -440,22 +499,29 @@ def signup(data: SignupRequests, request: Request):
         answer = item.answer.strip()
 
         if not question_text or not answer:
-            raise HTTPException(status_code=400, detail="All security questions and answers are required")
+            raise HTTPException(
+                status_code=400,
+                detail="All security questions and answers are required",
+            )
 
         lowered_question = question_text.lower()
         if lowered_question in seen_questions:
-            raise HTTPException(status_code=400, detail="Security questions must be unique")
+            raise HTTPException(
+                status_code=400, detail="Security questions must be unique"
+            )
 
         seen_questions.add(lowered_question)
-        normalized_questions.append({
-            "question_text": question_text,
-            "answer": answer,
-        })
+        normalized_questions.append(
+            {
+                "question_text": question_text,
+                "answer": answer,
+            }
+        )
 
     try:
         user_id = create_user(
-            username=data.username, 
-            password=data.password, 
+            username=data.username,
+            password=data.password,
             email=data.email,
             security_questions=normalized_questions,
         )
@@ -478,6 +544,7 @@ def logout(session_token: Optional[str] = Cookie(None)):
     response = JSONResponse(content={"message": "Logged out successfully"})
     response.delete_cookie("session_token", path="/")
     return response
+
 
 @app.post("/api/forgot-password")
 def forgot_password(data: ForgotPasswordRequest, request: Request):
@@ -515,6 +582,7 @@ def forgot_password(data: ForgotPasswordRequest, request: Request):
             detail="Failed to generate password reset link",
         )
 
+
 @app.get("/api/reset-password/question")
 def get_reset_password_question(token: str):
     result = get_reset_question_by_token(token)
@@ -529,23 +597,29 @@ def get_reset_password_question(token: str):
         "question_text": result["question_text"],
     }
 
+
 @app.post("/api/reset-password")
 def reset_password(data: ResetPasswordRequest):
     conn = get_conn()
     cursor = conn.cursor()
 
-    cursor.execute("""
+    cursor.execute(
+        """
         SELECT user_id, reset_expiry, reset_question_id
         FROM Auth
         WHERE reset_token = ?
-    """, (data.token,))
+    """,
+        (data.token,),
+    )
     row = cursor.fetchone()
 
     if not row:
         conn.close()
         raise HTTPException(status_code=400, detail="Invalid token")
 
-    if not row["reset_expiry"] or datetime.now() > datetime.fromisoformat(row["reset_expiry"]):
+    if not row["reset_expiry"] or datetime.now() > datetime.fromisoformat(
+        row["reset_expiry"]
+    ):
         conn.close()
         raise HTTPException(status_code=400, detail="Token expired")
 
@@ -556,11 +630,14 @@ def reset_password(data: ResetPasswordRequest):
         conn.close()
         raise HTTPException(status_code=400, detail="Invalid reset state")
 
-    cursor.execute("""
+    cursor.execute(
+        """
         SELECT answer_hash
         FROM SecurityQuestions
         WHERE security_question_id = ? AND user_id = ?
-    """, (reset_question_id, user_id))
+    """,
+        (reset_question_id, user_id),
+    )
     question_row = cursor.fetchone()
 
     if not question_row:
@@ -580,19 +657,25 @@ def reset_password(data: ResetPasswordRequest):
 
     new_hash, new_salt = password_hash(data.new_password)
 
-    cursor.execute("""
+    cursor.execute(
+        """
         UPDATE Users
         SET password_hash = ?, salt = ?
         WHERE user_id = ?
-    """, (new_hash, new_salt, user_id))
+    """,
+        (new_hash, new_salt, user_id),
+    )
 
-    cursor.execute("""
+    cursor.execute(
+        """
     UPDATE Auth
     SET reset_token = NULL,
         reset_expiry = NULL,
         reset_question_id = NULL
     WHERE user_id = ?
-""", (user_id,))
+""",
+        (user_id,),
+    )
 
     conn.commit()
     conn.close()

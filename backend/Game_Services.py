@@ -20,25 +20,39 @@ class ShopItemConfig(TypedDict):
 
 SHOP_ITEMS: dict[str, ShopItemConfig] = {
     "probability_wiggle": {
-        "label": "Probability Wiggle Room",
+        "label": "Change Probability",
         "base_cost_heads": 2,
         "base_cost_tails": 2,
-        "price_growth": 1.25,
+        "price_growth": 1.2,
         "effect": "slider_wiggle",
     },
     "flip_multiplier": {
         "label": "Flip Multiplier",
         "base_cost_heads": 0,
-        "base_cost_tails": 4,
+        "base_cost_tails": 8,
         "price_growth": 1.2,
         "effect": "flip_multiplier",
     },
     "extra_coin": {
         "label": "Extra Coin",
-        "base_cost_heads": 12,
+        "base_cost_heads": 10,
         "base_cost_tails": 0,
-        "price_growth": 1.15,
+        "price_growth": 1.2,
         "effect": "extra_coin",
+    },
+    "animation_speed": {
+        "label": "Animation Speed",
+        "base_cost_heads": 6,
+        "base_cost_tails": 0,
+        "price_growth": 1.2,
+        "effect": "animation_speed",
+    },
+    "streak_bonus": {
+        "label": "Streak Bonus",
+        "base_cost_heads": 0,
+        "base_cost_tails": 4,
+        "price_growth": 1.2,
+        "effect": "streak_bonus",
     },
 }
 
@@ -46,6 +60,8 @@ ITEM_PURCHASE_COLUMNS = {
     "probability_wiggle": "slider_wiggle_purchases",
     "flip_multiplier": "flip_multiplier_purchases",
     "extra_coin": "extra_coin_purchases",
+    "animation_speed": "animation_speed_purchases",
+    "streak_bonus": "streak_bonus_purchases",
 }
 
 
@@ -62,6 +78,12 @@ def get_effective_heads_chance(selected_heads_chance: int) -> int:
 
 def get_flip_currency_multiplier(flip_multiplier_purchases: int) -> float:
     return round(1 + (max(0, flip_multiplier_purchases) * 0.1), 1)
+
+
+def get_streak_multiplier(streak_bonus_purchases: int, streak_index: int) -> float:
+    purchases = max(0, streak_bonus_purchases)
+    streak_step = max(0, streak_index - 1)
+    return round(1 + (purchases * 0.1 * streak_step), 1)
 
 
 def get_item_cost(item_config: ShopItemConfig, purchase_count: int) -> tuple[int, int]:
@@ -91,7 +113,13 @@ def get_user_progression(user_id: int) -> Optional[dict[str, object]]:
             selected_heads_chance,
             slider_wiggle_purchases,
             flip_multiplier_purchases,
-            extra_coin_purchases
+            extra_coin_purchases,
+            animation_speed_purchases,
+            streak_bonus_purchases,
+            heads_streak_current,
+            tails_streak_current,
+            heads_streak_best,
+            tails_streak_best
         FROM User_stats
         WHERE user_id = ?
         """,
@@ -107,6 +135,12 @@ def get_user_progression(user_id: int) -> Optional[dict[str, object]]:
     slider_wiggle_purchases = int(row["slider_wiggle_purchases"] or 0)
     flip_multiplier_purchases = int(row["flip_multiplier_purchases"] or 0)
     extra_coin_purchases = int(row["extra_coin_purchases"] or 0)
+    animation_speed_purchases = int(row["animation_speed_purchases"] or 0)
+    streak_bonus_purchases = int(row["streak_bonus_purchases"] or 0)
+    heads_streak_current = int(row["heads_streak_current"] or 0)
+    tails_streak_current = int(row["tails_streak_current"] or 0)
+    heads_streak_best = int(row["heads_streak_best"] or 0)
+    tails_streak_best = int(row["tails_streak_best"] or 0)
     slider_min_heads_chance, slider_max_heads_chance = get_slider_bounds(
         slider_wiggle_purchases
     )
@@ -129,6 +163,12 @@ def get_user_progression(user_id: int) -> Optional[dict[str, object]]:
         "slider_wiggle_purchases": slider_wiggle_purchases,
         "flip_multiplier_purchases": flip_multiplier_purchases,
         "extra_coin_purchases": extra_coin_purchases,
+        "animation_speed_purchases": animation_speed_purchases,
+        "streak_bonus_purchases": streak_bonus_purchases,
+        "heads_streak_current": heads_streak_current,
+        "tails_streak_current": tails_streak_current,
+        "heads_streak_best": heads_streak_best,
+        "tails_streak_best": tails_streak_best,
         "flip_currency_multiplier": get_flip_currency_multiplier(
             flip_multiplier_purchases
         ),
@@ -192,7 +232,9 @@ def apply_purchase(user_id: int, item: str) -> Optional[dict[str, object]]:
             selected_heads_chance,
             slider_wiggle_purchases,
             flip_multiplier_purchases,
-            extra_coin_purchases
+            extra_coin_purchases,
+            animation_speed_purchases,
+            streak_bonus_purchases
         FROM User_stats
         WHERE user_id = ?
         """,
@@ -223,6 +265,8 @@ def apply_purchase(user_id: int, item: str) -> Optional[dict[str, object]]:
     slider_wiggle_purchases = int(row["slider_wiggle_purchases"] or 0)
     flip_multiplier_purchases = int(row["flip_multiplier_purchases"] or 0)
     extra_coin_purchases = int(row["extra_coin_purchases"] or 0)
+    animation_speed_purchases = int(row["animation_speed_purchases"] or 0)
+    streak_bonus_purchases = int(row["streak_bonus_purchases"] or 0)
 
     if item == "probability_wiggle":
         slider_wiggle_purchases += 1
@@ -238,6 +282,10 @@ def apply_purchase(user_id: int, item: str) -> Optional[dict[str, object]]:
     elif item == "extra_coin":
         extra_coin_purchases += 1
         new_owned_coins += 1
+    elif item == "animation_speed":
+        animation_speed_purchases += 1
+    elif item == "streak_bonus":
+        streak_bonus_purchases += 1
 
     cursor.execute(
         """
@@ -248,6 +296,8 @@ def apply_purchase(user_id: int, item: str) -> Optional[dict[str, object]]:
             slider_wiggle_purchases = ?,
             flip_multiplier_purchases = ?,
             extra_coin_purchases = ?,
+            animation_speed_purchases = ?,
+            streak_bonus_purchases = ?,
             owned_coins = ?
         WHERE user_id = ?
         """,
@@ -258,6 +308,8 @@ def apply_purchase(user_id: int, item: str) -> Optional[dict[str, object]]:
             slider_wiggle_purchases,
             flip_multiplier_purchases,
             extra_coin_purchases,
+            animation_speed_purchases,
+            streak_bonus_purchases,
             new_owned_coins,
             user_id,
         ),
@@ -269,13 +321,24 @@ def apply_purchase(user_id: int, item: str) -> Optional[dict[str, object]]:
 
 
 def apply_flip_results(
-    user_id: int, requested_flips: int, heads_count: int, tails_count: int
-) -> Optional[dict[str, object]]:
+    user_id: int, requested_flips: int, results: list[str]
+) -> Optional[tuple[dict[str, object], float, float, list[int]]]:
     conn = get_conn()
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT flips, heads_currency, tails_currency, heads_total, tails_total, flip_multiplier_purchases
+        SELECT
+            flips,
+            heads_currency,
+            tails_currency,
+            heads_total,
+            tails_total,
+            flip_multiplier_purchases,
+            streak_bonus_purchases,
+            heads_streak_current,
+            tails_streak_current,
+            heads_streak_best,
+            tails_streak_best
         FROM User_stats
         WHERE user_id = ?
         """,
@@ -290,22 +353,63 @@ def apply_flip_results(
     flip_multiplier = get_flip_currency_multiplier(
         int(row["flip_multiplier_purchases"] or 0)
     )
+    streak_bonus_purchases = int(row["streak_bonus_purchases"] or 0)
+    heads_streak_current = int(row["heads_streak_current"] or 0)
+    tails_streak_current = int(row["tails_streak_current"] or 0)
+    heads_streak_best = int(row["heads_streak_best"] or 0)
+    tails_streak_best = int(row["tails_streak_best"] or 0)
+    heads_count = sum(1 for outcome in results if outcome == "Heads")
+    tails_count = len(results) - heads_count
+    streak_indices: list[int] = []
+    heads_gain = 0.0
+    tails_gain = 0.0
+
+    for outcome in results:
+        if outcome == "Heads":
+            if tails_streak_current > 0:
+                heads_streak_current = 1
+            else:
+                heads_streak_current = max(0, heads_streak_current) + 1
+            tails_streak_current = 0
+            streak_index = heads_streak_current
+            heads_streak_best = max(heads_streak_best, heads_streak_current)
+        else:
+            if heads_streak_current > 0:
+                tails_streak_current = 1
+            else:
+                tails_streak_current = max(0, tails_streak_current) + 1
+            heads_streak_current = 0
+            streak_index = tails_streak_current
+            tails_streak_best = max(tails_streak_best, tails_streak_current)
+
+        streak_multiplier = get_streak_multiplier(streak_bonus_purchases, streak_index)
+        total_multiplier = round(flip_multiplier * streak_multiplier, 1)
+        if outcome == "Heads":
+            heads_gain += total_multiplier
+        else:
+            tails_gain += total_multiplier
+        streak_indices.append(streak_index)
+
+    heads_gain = round(heads_gain, 2)
+    tails_gain = round(tails_gain, 2)
     updated_flips = int(row["flips"] or 0) + requested_flips
-    updated_heads_currency = round(
-        float(row["heads_currency"] or 0) + (heads_count * flip_multiplier),
-        2,
-    )
-    updated_tails_currency = round(
-        float(row["tails_currency"] or 0) + (tails_count * flip_multiplier),
-        2,
-    )
+    updated_heads_currency = round(float(row["heads_currency"] or 0) + heads_gain, 2)
+    updated_tails_currency = round(float(row["tails_currency"] or 0) + tails_gain, 2)
     updated_heads_total = int(row["heads_total"] or 0) + heads_count
     updated_tails_total = int(row["tails_total"] or 0) + tails_count
 
     cursor.execute(
         """
         UPDATE User_stats
-        SET flips = ?, heads_currency = ?, tails_currency = ?, heads_total = ?, tails_total = ?
+        SET flips = ?,
+            heads_currency = ?,
+            tails_currency = ?,
+            heads_total = ?,
+            tails_total = ?,
+            heads_streak_current = ?,
+            tails_streak_current = ?,
+            heads_streak_best = ?,
+            tails_streak_best = ?
         WHERE user_id = ?
         """,
         (
@@ -314,10 +418,18 @@ def apply_flip_results(
             updated_tails_currency,
             updated_heads_total,
             updated_tails_total,
+            heads_streak_current,
+            tails_streak_current,
+            heads_streak_best,
+            tails_streak_best,
             user_id,
         ),
     )
     conn.commit()
     conn.close()
 
-    return get_user_progression(user_id)
+    progression = get_user_progression(user_id)
+    if not progression:
+        return None
+
+    return progression, heads_gain, tails_gain, streak_indices

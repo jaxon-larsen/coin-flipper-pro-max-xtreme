@@ -12,6 +12,7 @@ from hash import password_hash, blake_hash, validate, clean_input
 # this is what you want to call to get info/make changes to backend from frontend
 # Also not hashes have been added at this point 3/11
 
+
 def normalize_security_answer(answer: str) -> str:
     return clean_input(answer).strip().lower()
 
@@ -43,8 +44,10 @@ def create_user(username, password, email, security_questions):
                 """
                 INSERT INTO SecurityQuestions(user_id, question_text, answer_hash)
                 VALUES (?, ?, ?)
-                """, (user_id, question_text, answer_hash))
-            
+                """,
+                (user_id, question_text, answer_hash),
+            )
+
         conn.commit()
         add_session_columns()
         return user_id
@@ -107,7 +110,18 @@ def get_user_stats(username):
     cursor = conn.cursor()
     cleaned_username = clean_input(username)
     cursor.execute(
-        "SELECT User_stats.flips, User_stats.coins FROM user_stats JOIN Users ON User_stats.user_id = Users.user_id WHERE username = ?",
+        """
+        SELECT
+            User_stats.flips,
+            User_stats.heads_currency,
+            User_stats.tails_currency,
+            User_stats.heads_total,
+            User_stats.tails_total,
+            User_stats.owned_coins
+        FROM User_stats
+        JOIN Users ON User_stats.user_id = Users.user_id
+        WHERE username = ?
+        """,
         (cleaned_username,),
     )
     stats = cursor.fetchone()

@@ -29,7 +29,7 @@ function ResetPassword() {
           `/api/reset-password/question?token=${encodeURIComponent(token)}`,
           {
             credentials: "include",
-          }
+          },
         );
 
         const data = await response.json();
@@ -146,7 +146,9 @@ function ResetPassword() {
                 </div>
 
                 <div className="form-group">
-                  <label htmlFor="confirm-password">Confirm New Password:</label>
+                  <label htmlFor="confirm-password">
+                    Confirm New Password:
+                  </label>
                   <input
                     id="confirm-password"
                     type="password"

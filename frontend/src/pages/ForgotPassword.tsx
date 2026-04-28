@@ -40,7 +40,8 @@ function ForgotPassword() {
       }
 
       setMessage(
-        data.message || "If that email exists, a password reset link has been generated."
+        data.message ||
+          "If that email exists, a password reset link has been generated.",
       );
 
       if (data.reset_link) {

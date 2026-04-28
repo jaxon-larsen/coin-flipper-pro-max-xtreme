@@ -34,6 +34,10 @@ function Login() {
       const data = await response.json();
 
       if (response.ok) {
+        if (data.otp_required === false) {
+          window.location.href = "/";
+          return;
+        }
         setUserId(data.user_id);
         setOtpSent(true);
       } else {
@@ -122,9 +126,6 @@ function Login() {
             <button type="submit" disabled={isSubmitting}>
               {isSubmitting ? "Logging in..." : "Login"}
             </button>
-            <p className="signup-link">
-              Forgot your password? <Link to="/forgot-password">Reset it</Link>
-            </p>
           </form>
         ) : (
           <form onSubmit={handleVerifyOtp}>
@@ -147,8 +148,10 @@ function Login() {
             </button>
           </form>
         )}
-
         <button onClick={goBack}>Back</button>
+        <p className="signup-link">
+          Forgot your password? <Link to="/forgot-password">Reset it</Link>
+        </p>
         <p className="signup-link">
           Don't have an account? <Link to="/signup">Sign up</Link>
         </p>

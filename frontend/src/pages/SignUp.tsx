@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
-
 type PasswordErrorItem = {
   code?: string;
   message?: string;
@@ -24,22 +23,22 @@ function SignUp() {
   const [passwordErrors, setPasswordErrors] = useState<string[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const SECURITY_QUESTION_OPTIONS = [
-  "What was the name of your first pet?",
-  "What city were you born in?",
-  "What was the make of your first car?",
-  "What elementary school did you attend?",
-  "What is your mother's maiden name?",
-  "What was the name of your childhood best friend?",
-  "What was your favorite teacher's last name?",
-  "What was the first concert you attended?",
+    "What was the name of your first pet?",
+    "What city were you born in?",
+    "What was the make of your first car?",
+    "What elementary school did you attend?",
+    "What is your mother's maiden name?",
+    "What was the name of your childhood best friend?",
+    "What was your favorite teacher's last name?",
+    "What was the first concert you attended?",
   ];
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   const [questions, setQuestions] = useState([
-    { question: "", answer: ""},
-    { question: "", answer: ""},
-    { question: "", answer: ""},
-    { question: "", answer: ""},
-    { question: "", answer: ""},
+    { question: "", answer: "" },
+    { question: "", answer: "" },
+    { question: "", answer: "" },
+    { question: "", answer: "" },
+    { question: "", answer: "" },
   ]);
 
   /** Validates all signup form fields: required fields, email format, and password match. Returns error message or empty string. */
@@ -56,7 +55,7 @@ function SignUp() {
     if (password !== confirmPassword) {
       return "Passwords do not match";
     }
-  
+
     const selectedQuestions = questions.map((q) => q.question.trim());
     if (selectedQuestions.some((q) => !q)) {
       return "All security questions must be selected";
@@ -97,7 +96,7 @@ function SignUp() {
           email: email.trim().toLowerCase(),
           password,
           security_questions: questions.map((q) => ({
-            question_text:q.question,
+            question_text: q.question,
             answer: q.answer,
           })),
         }),
@@ -200,7 +199,7 @@ function SignUp() {
               required
             />
           </div>
-      
+
           <h3>Security Questions</h3>
 
           <div className="progress-wrapper">
@@ -228,11 +227,10 @@ function SignUp() {
             >
               <option value="">Select a question</option>
               {SECURITY_QUESTION_OPTIONS.map((option) => {
-                const alreadyUsed =
-                  questions.some(
-                    (q, index) =>
-                      index !== currentQuestionIndex && q.question === option
-                  );
+                const alreadyUsed = questions.some(
+                  (q, index) =>
+                    index !== currentQuestionIndex && q.question === option,
+                );
 
                 return (
                   <option key={option} value={option} disabled={alreadyUsed}>
@@ -277,7 +275,9 @@ function SignUp() {
                   const current = questions[currentQuestionIndex];
 
                   if (!current.question.trim() || !current.answer.trim()) {
-                    setError("Please select a question and enter an answer before continuing");
+                    setError(
+                      "Please select a question and enter an answer before continuing",
+                    );
                     return;
                   }
 
@@ -303,7 +303,6 @@ function SignUp() {
               ))}
             </div>
           )}
-
         </form>
 
         <button onClick={() => navigate("/")}>Back</button>
@@ -313,6 +312,6 @@ function SignUp() {
         </p>
       </div>
     </div>
-  )
-};
+  );
+}
 export default SignUp;

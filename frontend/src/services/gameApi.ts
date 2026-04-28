@@ -25,6 +25,12 @@ export type Progression = {
   slider_wiggle_purchases: number;
   flip_multiplier_purchases: number;
   extra_coin_purchases: number;
+  animation_speed_purchases: number;
+  streak_bonus_purchases: number;
+  heads_streak_current: number;
+  tails_streak_current: number;
+  heads_streak_best: number;
+  tails_streak_best: number;
   flip_currency_multiplier: number;
 };
 
@@ -37,30 +43,47 @@ export type FlipResponse = {
   heads_total: number;
   tails_total: number;
   effective_heads_chance: number;
+  heads_currency_gain: number;
+  tails_currency_gain: number;
+  streak_indices: number[];
   progression?: Progression | null;
 };
 
 export const SHOP_ITEMS = {
   probability_wiggle: {
-    label: "Probability Wiggle Room",
+    label: "Change Probability",
     base_cost_heads: 2,
     base_cost_tails: 2,
-    price_growth: 1.25,
+    price_growth: 1.2,
     effect: "slider_wiggle",
   },
   flip_multiplier: {
     label: "Flip Multiplier",
     base_cost_heads: 0,
-    base_cost_tails: 4,
+    base_cost_tails: 8,
     price_growth: 1.2,
     effect: "flip_multiplier",
   },
   extra_coin: {
     label: "Extra Coin",
-    base_cost_heads: 12,
+    base_cost_heads: 10,
     base_cost_tails: 0,
-    price_growth: 1.15,
+    price_growth: 1.2,
     effect: "extra_coin",
+  },
+  animation_speed: {
+    label: "Animation Speed",
+    base_cost_heads: 6,
+    base_cost_tails: 0,
+    price_growth: 1.2,
+    effect: "animation_speed",
+  },
+  streak_bonus: {
+    label: "Streak Bonus",
+    base_cost_heads: 0,
+    base_cost_tails: 4,
+    price_growth: 1.2,
+    effect: "streak_bonus",
   },
 } as const satisfies Record<string, ShopItemConfig>;
 

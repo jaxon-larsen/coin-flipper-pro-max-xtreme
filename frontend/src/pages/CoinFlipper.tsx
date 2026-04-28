@@ -23,9 +23,14 @@ import {
   type Progression,
 } from "../services/gameApi";
 
-const FLIP_ANIMATION_MS = 1000;
+const BASE_FLIP_ANIMATION_MS = 1000;
+const MIN_FLIP_ANIMATION_MS = 100;
+const BASE_BUBBLE_DURATION_MS = 500;
+const BUBBLE_DURATION_STEP_MS = 150;
+const MAX_BUBBLE_DURATION_MS = 10000;
 const DEFAULT_COIN_SIZE = 88;
 const MIN_COIN_SIZE = 40;
+const COIN_GRID_GAP = 8;
 const GUEST_TOTALS_KEY = "cfpmx_totals_guest";
 const GUEST_PROGRESSION_KEY = "cfpmx_progress_guest";
 const USER_TOTALS_PREFIX = "cfpmx_totals_user_";
@@ -44,6 +49,12 @@ type GuestProgression = {
   sliderWigglePurchases: number;
   flipMultiplierPurchases: number;
   extraCoinPurchases: number;
+  animationSpeedPurchases: number;
+  streakBonusPurchases: number;
+  headsStreakCurrent: number;
+  tailsStreakCurrent: number;
+  headsStreakBest: number;
+  tailsStreakBest: number;
 };
 
 type LastCurrencyGain = {
@@ -60,6 +71,12 @@ const DEFAULT_GUEST_PROGRESSION: GuestProgression = {
   sliderWigglePurchases: 0,
   flipMultiplierPurchases: 0,
   extraCoinPurchases: 0,
+  animationSpeedPurchases: 0,
+  streakBonusPurchases: 0,
+  headsStreakCurrent: 0,
+  tailsStreakCurrent: 0,
+  headsStreakBest: 0,
+  tailsStreakBest: 0,
 };
 
 /** Clamps a value to be within [min, max]. Used for probability slider bounds and currency amounts. */
@@ -91,6 +108,131 @@ function getSliderBounds(sliderWigglePurchases: number) {
   };
 }
 
+function getAnimationDurationMs(animationSpeedPurchases: number) {
+  const scale = Math.pow(0.9, Math.max(0, animationSpeedPurchases));
+  const duration =
+    MIN_FLIP_ANIMATION_MS +
+    (BASE_FLIP_ANIMATION_MS - MIN_FLIP_ANIMATION_MS) * scale;
+  return Math.round(duration);
+}
+
+function getStreakMultiplier(
+  streakBonusPurchases: number,
+  streakIndex: number,
+) {
+  const purchases = Math.max(0, streakBonusPurchases);
+  const step = Math.max(0, streakIndex - 1);
+  return roundTo(1 + purchases * 0.1 * step, 1);
+}
+
+function getBubbleDurationMs(streakIndex: number) {
+  const extraDuration = Math.max(0, streakIndex - 1) * BUBBLE_DURATION_STEP_MS;
+  return Math.min(
+    MAX_BUBBLE_DURATION_MS,
+    BASE_BUBBLE_DURATION_MS + extraDuration,
+  );
+}
+
+function getFittedCoinSize(
+  containerWidth: number,
+  containerHeight: number,
+  itemCount: number,
+) {
+  if (itemCount <= 0 || containerWidth <= 0 || containerHeight <= 0) {
+    return DEFAULT_COIN_SIZE;
+  }
+
+  for (let size = DEFAULT_COIN_SIZE; size >= MIN_COIN_SIZE; size -= 1) {
+    const columns = Math.max(
+      1,
+      Math.floor((containerWidth + COIN_GRID_GAP) / (size + COIN_GRID_GAP)),
+    );
+    const rows = Math.ceil(itemCount / columns);
+    const requiredHeight = rows * size + Math.max(0, rows - 1) * COIN_GRID_GAP;
+
+    if (requiredHeight <= containerHeight) {
+      return size;
+    }
+  }
+
+  return MIN_COIN_SIZE;
+}
+
+type StreakComputation = {
+  headsGain: number;
+  tailsGain: number;
+  streakIndices: number[];
+  headsStreakCurrent: number;
+  tailsStreakCurrent: number;
+  headsStreakBest: number;
+  tailsStreakBest: number;
+};
+
+function computeStreakResults(
+  results: string[],
+  flipMultiplier: number,
+  streakBonusPurchases: number,
+  startingHeadsStreak: number,
+  startingTailsStreak: number,
+  startingHeadsBest: number,
+  startingTailsBest: number,
+): StreakComputation {
+  let headsStreakCurrent = Math.max(0, startingHeadsStreak);
+  let tailsStreakCurrent = Math.max(0, startingTailsStreak);
+  let headsStreakBest = Math.max(0, startingHeadsBest);
+  let tailsStreakBest = Math.max(0, startingTailsBest);
+  const streakIndices: number[] = [];
+  let headsGain = 0;
+  let tailsGain = 0;
+
+  results.forEach((outcome) => {
+    if (outcome === "Heads") {
+      if (tailsStreakCurrent > 0) {
+        headsStreakCurrent = 1;
+      } else {
+        headsStreakCurrent += 1;
+      }
+      tailsStreakCurrent = 0;
+      headsStreakBest = Math.max(headsStreakBest, headsStreakCurrent);
+      const streakIndex = headsStreakCurrent;
+      const streakMultiplier = getStreakMultiplier(
+        streakBonusPurchases,
+        streakIndex,
+      );
+      const totalMultiplier = roundTo(flipMultiplier * streakMultiplier, 1);
+      headsGain += totalMultiplier;
+      streakIndices.push(streakIndex);
+      return;
+    }
+
+    if (headsStreakCurrent > 0) {
+      tailsStreakCurrent = 1;
+    } else {
+      tailsStreakCurrent += 1;
+    }
+    headsStreakCurrent = 0;
+    tailsStreakBest = Math.max(tailsStreakBest, tailsStreakCurrent);
+    const streakIndex = tailsStreakCurrent;
+    const streakMultiplier = getStreakMultiplier(
+      streakBonusPurchases,
+      streakIndex,
+    );
+    const totalMultiplier = roundTo(flipMultiplier * streakMultiplier, 1);
+    tailsGain += totalMultiplier;
+    streakIndices.push(streakIndex);
+  });
+
+  return {
+    headsGain: roundTo(headsGain, 2),
+    tailsGain: roundTo(tailsGain, 2),
+    streakIndices,
+    headsStreakCurrent,
+    tailsStreakCurrent,
+    headsStreakBest,
+    tailsStreakBest,
+  };
+}
+
 function CoinFlipper() {
   const [error, setError] = useState("");
   const [isFlipping, setIsFlipping] = useState(false);
@@ -105,6 +247,7 @@ function CoinFlipper() {
   const [progression, setProgression] = useState<Progression | null>(null);
   const [activeFlipCount, setActiveFlipCount] = useState(1);
   const [lastFlipResults, setLastFlipResults] = useState<string[]>([]);
+  const [lastStreakIndices, setLastStreakIndices] = useState<number[]>([]);
   const [displayHeadsTotal, setDisplayHeadsTotal] = useState(0);
   const [displayTailsTotal, setDisplayTailsTotal] = useState(0);
   const [lastCurrencyGain, setLastCurrencyGain] =
@@ -116,7 +259,7 @@ function CoinFlipper() {
   const outcomeBubbleTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
-  const centerPanelRef = useRef<HTMLElement | null>(null);
+  const visualAreaRef = useRef<HTMLDivElement | null>(null);
   const navigate = useNavigate();
 
   /** Generates localStorage key for storing flip totals (heads/tails counts).*/
@@ -187,6 +330,24 @@ function CoinFlipper() {
           0,
           Number(parsed.extraCoinPurchases ?? 0) || 0,
         ),
+        animationSpeedPurchases: Math.max(
+          0,
+          Number(parsed.animationSpeedPurchases ?? 0) || 0,
+        ),
+        streakBonusPurchases: Math.max(
+          0,
+          Number(parsed.streakBonusPurchases ?? 0) || 0,
+        ),
+        headsStreakCurrent: Math.max(
+          0,
+          Number(parsed.headsStreakCurrent ?? 0) || 0,
+        ),
+        tailsStreakCurrent: Math.max(
+          0,
+          Number(parsed.tailsStreakCurrent ?? 0) || 0,
+        ),
+        headsStreakBest: Math.max(0, Number(parsed.headsStreakBest ?? 0) || 0),
+        tailsStreakBest: Math.max(0, Number(parsed.tailsStreakBest ?? 0) || 0),
       };
     } catch {
       return DEFAULT_GUEST_PROGRESSION;
@@ -259,43 +420,64 @@ function CoinFlipper() {
   }, [showFlipAnimation, lastFlipResults.length]);
 
   useLayoutEffect(() => {
-    const centerPanel = centerPanelRef.current;
-    const hasCoinGrid = showFlipAnimation || lastFlipResults.length > 0;
-    if (!centerPanel || !hasCoinGrid || coinVisualSize <= MIN_COIN_SIZE) {
+    const visualArea = visualAreaRef.current;
+    const itemCount = showFlipAnimation
+      ? activeFlipCount
+      : lastFlipResults.length;
+
+    if (!visualArea || itemCount <= 0) {
+      if (coinVisualSize !== DEFAULT_COIN_SIZE) {
+        setCoinVisualSize(DEFAULT_COIN_SIZE);
+      }
       return;
     }
 
-    const hasOverflow = centerPanel.scrollHeight > centerPanel.clientHeight;
-    if (!hasOverflow) {
-      return;
-    }
-
-    const shrinkRatio = centerPanel.clientHeight / centerPanel.scrollHeight;
-    const nextSize = Math.max(
-      MIN_COIN_SIZE,
-      Math.floor(coinVisualSize * shrinkRatio) - 1,
+    const nextSize = getFittedCoinSize(
+      visualArea.clientWidth,
+      visualArea.clientHeight,
+      itemCount,
     );
-    if (nextSize < coinVisualSize) {
+
+    if (nextSize !== coinVisualSize) {
       setCoinVisualSize(nextSize);
     }
   }, [
     coinVisualSize,
     showFlipAnimation,
-    lastFlipResults.length,
-    lastCurrencyGain,
     activeFlipCount,
+    lastFlipResults.length,
   ]);
 
   useEffect(() => {
-    const handleResize = () => {
-      setCoinVisualSize(DEFAULT_COIN_SIZE);
-    };
+    const visualArea = visualAreaRef.current;
+    if (!visualArea || typeof ResizeObserver === "undefined") {
+      return;
+    }
 
-    window.addEventListener("resize", handleResize);
+    const observer = new ResizeObserver(() => {
+      const itemCount = showFlipAnimation
+        ? activeFlipCount
+        : lastFlipResults.length;
+
+      if (itemCount <= 0) {
+        setCoinVisualSize(DEFAULT_COIN_SIZE);
+        return;
+      }
+
+      setCoinVisualSize(
+        getFittedCoinSize(
+          visualArea.clientWidth,
+          visualArea.clientHeight,
+          itemCount,
+        ),
+      );
+    });
+
+    observer.observe(visualArea);
     return () => {
-      window.removeEventListener("resize", handleResize);
+      observer.disconnect();
     };
-  }, []);
+  }, [showFlipAnimation, activeFlipCount, lastFlipResults.length]);
 
   useEffect(() => {
     return () => {
@@ -305,15 +487,18 @@ function CoinFlipper() {
     };
   }, []);
   /** Displays outcome bubbles ("Heads!" / "Tails!"). */
-  const triggerOutcomeBubbles = useCallback(() => {
+  const triggerOutcomeBubbles = useCallback((streakIndices: number[]) => {
     setShowOutcomeBubbles(true);
     if (outcomeBubbleTimeoutRef.current) {
       clearTimeout(outcomeBubbleTimeoutRef.current);
     }
+    const bubbleDurationMs = streakIndices.length
+      ? Math.max(...streakIndices.map(getBubbleDurationMs))
+      : BASE_BUBBLE_DURATION_MS;
     outcomeBubbleTimeoutRef.current = setTimeout(() => {
       setShowOutcomeBubbles(false);
       outcomeBubbleTimeoutRef.current = null;
-    }, 1000);
+    }, bubbleDurationMs);
   }, []);
 
   const currentSelectedHeadsChance = isAuthed
@@ -350,6 +535,35 @@ function CoinFlipper() {
   const currentFlipMultiplier = isAuthed
     ? (progression?.flip_currency_multiplier ?? 1)
     : roundTo(1 + guestProgression.flipMultiplierPurchases * 0.1, 1);
+  const currentAnimationSpeedPurchases = isAuthed
+    ? (progression?.animation_speed_purchases ?? 0)
+    : guestProgression.animationSpeedPurchases;
+  const currentStreakBonusPurchases = isAuthed
+    ? (progression?.streak_bonus_purchases ?? 0)
+    : guestProgression.streakBonusPurchases;
+  const headsStreakCurrent = isAuthed
+    ? (progression?.heads_streak_current ?? 0)
+    : guestProgression.headsStreakCurrent;
+  const tailsStreakCurrent = isAuthed
+    ? (progression?.tails_streak_current ?? 0)
+    : guestProgression.tailsStreakCurrent;
+  const headsStreakBest = isAuthed
+    ? (progression?.heads_streak_best ?? 0)
+    : guestProgression.headsStreakBest;
+  const tailsStreakBest = isAuthed
+    ? (progression?.tails_streak_best ?? 0)
+    : guestProgression.tailsStreakBest;
+  const headsNextBonus = getStreakMultiplier(
+    currentStreakBonusPurchases,
+    headsStreakCurrent + 1,
+  );
+  const tailsNextBonus = getStreakMultiplier(
+    currentStreakBonusPurchases,
+    tailsStreakCurrent + 1,
+  );
+  const animationDurationMs = getAnimationDurationMs(
+    currentAnimationSpeedPurchases,
+  );
   const probabilityWiggleCost = getShopItemCost(
     "probability_wiggle",
     isAuthed
@@ -368,11 +582,21 @@ function CoinFlipper() {
       ? (progression?.extra_coin_purchases ?? 0)
       : guestProgression.extraCoinPurchases,
   );
+  const animationSpeedCost = getShopItemCost(
+    "animation_speed",
+    currentAnimationSpeedPurchases,
+  );
+  const streakBonusCost = getShopItemCost(
+    "streak_bonus",
+    currentStreakBonusPurchases,
+  );
   const canAffordProbabilityWiggle =
     headsCurrency >= probabilityWiggleCost.heads &&
     tailsCurrency >= probabilityWiggleCost.tails;
   const canAffordFlipMultiplier = tailsCurrency >= flipMultiplierCost.tails;
   const canAffordExtraCoin = headsCurrency >= extraCoinCost.heads;
+  const canAffordAnimationSpeed = headsCurrency >= animationSpeedCost.heads;
+  const canAffordStreakBonus = tailsCurrency >= streakBonusCost.tails;
   const coinGridStyle = {
     "--coin-size": `${coinVisualSize}px`,
   } as CSSProperties;
@@ -419,9 +643,10 @@ function CoinFlipper() {
     }
     setActiveFlipCount(flipCount);
     setLastFlipResults([]);
+    setLastStreakIndices([]);
 
     const animationDelay = new Promise((resolve) => {
-      setTimeout(resolve, FLIP_ANIMATION_MS);
+      setTimeout(resolve, animationDurationMs);
     });
 
     try {
@@ -436,41 +661,64 @@ function CoinFlipper() {
           (value) => value === "Heads",
         ).length;
         const tailsCount = flipCount - headsCount;
-        const nextMultiplier = currentFlipMultiplier;
-        const headsCurrencyGain = roundTo(headsCount * nextMultiplier, 2);
-        const tailsCurrencyGain = roundTo(tailsCount * nextMultiplier, 2);
+        const streakResults = computeStreakResults(
+          guestResults,
+          currentFlipMultiplier,
+          currentStreakBonusPurchases,
+          guestProgression.headsStreakCurrent,
+          guestProgression.tailsStreakCurrent,
+          guestProgression.headsStreakBest,
+          guestProgression.tailsStreakBest,
+        );
 
         await animationDelay;
         setLastFlipResults(guestResults);
-        triggerOutcomeBubbles();
+        setLastStreakIndices(streakResults.streakIndices);
+        triggerOutcomeBubbles(streakResults.streakIndices);
         setLastCurrencyGain({
-          heads: headsCurrencyGain,
-          tails: tailsCurrencyGain,
-          multiplier: nextMultiplier,
+          heads: streakResults.headsGain,
+          tails: streakResults.tailsGain,
+          multiplier: currentFlipMultiplier,
         });
         setDisplayHeadsTotal((current) => current + headsCount);
         setDisplayTailsTotal((current) => current + tailsCount);
         setGuestProgression((current) => ({
           ...current,
-          headsCurrency: roundTo(current.headsCurrency + headsCurrencyGain, 2),
-          tailsCurrency: roundTo(current.tailsCurrency + tailsCurrencyGain, 2),
+          headsCurrency: roundTo(
+            current.headsCurrency + streakResults.headsGain,
+            2,
+          ),
+          tailsCurrency: roundTo(
+            current.tailsCurrency + streakResults.tailsGain,
+            2,
+          ),
+          headsStreakCurrent: streakResults.headsStreakCurrent,
+          tailsStreakCurrent: streakResults.tailsStreakCurrent,
+          headsStreakBest: streakResults.headsStreakBest,
+          tailsStreakBest: streakResults.tailsStreakBest,
         }));
         return;
       }
 
       const data = await flipCoins(flipCount);
+      const headsGain = roundTo(data.heads_currency_gain ?? 0, 2);
+      const tailsGain = roundTo(data.tails_currency_gain ?? 0, 2);
+      const streakIndices = data.streak_indices?.length
+        ? data.streak_indices
+        : (data.results?.map(() => 1) ?? []);
       await animationDelay;
       const nextMultiplier =
         data.progression?.flip_currency_multiplier ?? currentFlipMultiplier;
       setLastCurrencyGain({
-        heads: roundTo(data.heads_count * nextMultiplier, 2),
-        tails: roundTo(data.tails_count * nextMultiplier, 2),
+        heads: headsGain,
+        tails: tailsGain,
         multiplier: nextMultiplier,
       });
+      setLastStreakIndices(streakIndices);
       setLastFlipResults(
         data.results?.length ? data.results : data.result ? [data.result] : [],
       );
-      triggerOutcomeBubbles();
+      triggerOutcomeBubbles(streakIndices);
       if (data.progression) {
         setProgression(data.progression);
         setCurrentUserId(data.progression.user_id);
@@ -494,19 +742,22 @@ function CoinFlipper() {
 
   /** Handles shop item purchases. */
   const handlePurchase = async (item: keyof typeof SHOP_ITEMS) => {
-    const purchaseCount = isAuthed
-      ? (progression?.[
-          item === "probability_wiggle"
-            ? "slider_wiggle_purchases"
-            : item === "flip_multiplier"
-              ? "flip_multiplier_purchases"
-              : "extra_coin_purchases"
-        ] ?? 0)
-      : item === "probability_wiggle"
-        ? guestProgression.sliderWigglePurchases
-        : item === "flip_multiplier"
-          ? guestProgression.flipMultiplierPurchases
-          : guestProgression.extraCoinPurchases;
+    const purchaseCounts = isAuthed
+      ? {
+          probability_wiggle: progression?.slider_wiggle_purchases ?? 0,
+          flip_multiplier: progression?.flip_multiplier_purchases ?? 0,
+          extra_coin: progression?.extra_coin_purchases ?? 0,
+          animation_speed: progression?.animation_speed_purchases ?? 0,
+          streak_bonus: progression?.streak_bonus_purchases ?? 0,
+        }
+      : {
+          probability_wiggle: guestProgression.sliderWigglePurchases,
+          flip_multiplier: guestProgression.flipMultiplierPurchases,
+          extra_coin: guestProgression.extraCoinPurchases,
+          animation_speed: guestProgression.animationSpeedPurchases,
+          streak_bonus: guestProgression.streakBonusPurchases,
+        };
+    const purchaseCount = purchaseCounts[item];
     const itemCost = getShopItemCost(item, purchaseCount);
 
     if (!isAuthed) {
@@ -538,6 +789,14 @@ function CoinFlipper() {
         if (item === "extra_coin") {
           next.extraCoinPurchases += 1;
           next.ownedCoins += 1;
+        }
+
+        if (item === "animation_speed") {
+          next.animationSpeedPurchases += 1;
+        }
+
+        if (item === "streak_bonus") {
+          next.streakBonusPurchases += 1;
         }
 
         return next;
@@ -622,18 +881,27 @@ function CoinFlipper() {
         <section className="chance-panel">
           <h3>Stats</h3>
           <p className="chance-text">
-            Heads currency: {formatCurrency(headsCurrency)}
-          </p>
-          <p className="chance-text">
-            Tails currency: {formatCurrency(tailsCurrency)}
+            Heads {formatCurrency(headsCurrency)} | Tails{" "}
+            {formatCurrency(tailsCurrency)}
           </p>
           <p className="chance-text">
             Flip multiplier: x{currentFlipMultiplier.toFixed(1)}
           </p>
           <p className="chance-text">
-            Stored totals: Heads {displayHeadsTotal} | Tails {displayTailsTotal}
+            Animation speed: {animationDurationMs} ms
           </p>
-          <p className="chance-text">Owned coins: {ownedCoins}</p>
+          <p className="chance-text">
+            Heads streak: {headsStreakCurrent} (best {headsStreakBest}) (x
+            {headsNextBonus.toFixed(1)} bonus)
+          </p>
+          <p className="chance-text">
+            Tails streak: {tailsStreakCurrent} (best {tailsStreakBest}) (x
+            {tailsNextBonus.toFixed(1)} bonus)
+          </p>
+          <p className="chance-text">
+            Overall totals: Heads {displayHeadsTotal} | Tails{" "}
+            {displayTailsTotal}
+          </p>
           <div className="slider-panel">
             <p className="chance-text slider-title">Probability Slider</p>
             <p className="chance-text slider-value">
@@ -653,14 +921,14 @@ function CoinFlipper() {
             />
             {!sliderUnlocked && (
               <p className="chance-text subtle-text">
-                Buy the probability wiggle-room item to unlock this control.
+                Buy the "Change Probability" item to unlock.
               </p>
             )}
           </div>
         </section>
 
-        <section ref={centerPanelRef} className="flip-controls center-panel">
-          <div className="flip-visual-area">
+        <section className="flip-controls center-panel">
+          <div ref={visualAreaRef} className="flip-visual-area">
             {showFlipAnimation && (
               <div className="coin-grid" style={coinGridStyle}>
                 {Array.from({ length: activeFlipCount }, (_, index) => (
@@ -678,25 +946,34 @@ function CoinFlipper() {
                 className="coin-grid result-bubble-grid"
                 style={coinGridStyle}
               >
-                {lastFlipResults.map((coinResult, index) => (
-                  <div
-                    key={`flip-result-${index}`}
-                    className="coin-result-stack"
-                  >
-                    <img
-                      src={coinResult === "Heads" ? headsImg : tailsImg}
-                      alt={coinResult}
-                      className="coin-visual"
-                    />
-                    {showOutcomeBubbles && (
-                      <span
-                        className={`flip-bubble overlay ${coinResult === "Heads" ? "heads" : "tails"}`}
-                      >
-                        {coinResult}!
-                      </span>
-                    )}
-                  </div>
-                ))}
+                {lastFlipResults.map((coinResult, index) => {
+                  const streakIndex = lastStreakIndices[index] ?? 1;
+                  const bubbleDurationMs = getBubbleDurationMs(streakIndex);
+                  return (
+                    <div
+                      key={`flip-result-${index}`}
+                      className="coin-result-stack"
+                    >
+                      <img
+                        src={coinResult === "Heads" ? headsImg : tailsImg}
+                        alt={coinResult}
+                        className="coin-visual"
+                      />
+                      {showOutcomeBubbles && (
+                        <span
+                          className={`flip-bubble overlay ${coinResult === "Heads" ? "heads" : "tails"}`}
+                          style={
+                            {
+                              "--bubble-duration-ms": `${bubbleDurationMs}ms`,
+                            } as CSSProperties
+                          }
+                        >
+                          {coinResult}!
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
             {!showFlipAnimation && lastFlipResults.length === 0 && (
@@ -725,16 +1002,27 @@ function CoinFlipper() {
         <section className="shop-panel">
           <h3>Shop</h3>
           <button
-            onClick={() => handlePurchase("probability_wiggle")}
+            onClick={() => handlePurchase("extra_coin")}
             disabled={
               isPurchasing ||
               isFlipping ||
               isUpdatingChance ||
-              !canAffordProbabilityWiggle
+              !canAffordExtraCoin
             }
           >
-            {SHOP_ITEMS.probability_wiggle.label} ({probabilityWiggleCost.heads}{" "}
-            Heads + {probabilityWiggleCost.tails} Tails)
+            {SHOP_ITEMS.extra_coin.label} ({extraCoinCost.heads} Heads)
+          </button>
+          <button
+            onClick={() => handlePurchase("animation_speed")}
+            disabled={
+              isPurchasing ||
+              isFlipping ||
+              isUpdatingChance ||
+              !canAffordAnimationSpeed
+            }
+          >
+            {SHOP_ITEMS.animation_speed.label} ({animationSpeedCost.heads}{" "}
+            Heads)
           </button>
           <button
             onClick={() => handlePurchase("flip_multiplier")}
@@ -749,15 +1037,27 @@ function CoinFlipper() {
             Tails)
           </button>
           <button
-            onClick={() => handlePurchase("extra_coin")}
+            onClick={() => handlePurchase("streak_bonus")}
             disabled={
               isPurchasing ||
               isFlipping ||
               isUpdatingChance ||
-              !canAffordExtraCoin
+              !canAffordStreakBonus
             }
           >
-            {SHOP_ITEMS.extra_coin.label} ({extraCoinCost.heads} Heads)
+            {SHOP_ITEMS.streak_bonus.label} ({streakBonusCost.tails} Tails)
+          </button>
+          <button
+            onClick={() => handlePurchase("probability_wiggle")}
+            disabled={
+              isPurchasing ||
+              isFlipping ||
+              isUpdatingChance ||
+              !canAffordProbabilityWiggle
+            }
+          >
+            {SHOP_ITEMS.probability_wiggle.label} ({probabilityWiggleCost.heads}{" "}
+            Heads + {probabilityWiggleCost.tails} Tails)
           </button>
           {!isAuthed && (
             <p className="chance-text subtle-text">

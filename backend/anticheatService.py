@@ -1,51 +1,112 @@
 from datetime import datetime, timedelta
+
 from database import get_conn
 
+BASE_FLIP_ANIMATION_MS = 1000
+MIN_FLIP_ANIMATION_MS = 100
+ANIMATION_SPEED_SCALE = 0.9
+RATE_LIMIT_WINDOW_MINUTES = 1
+RATE_LIMIT_TOLERANCE = 1.25
+MAX_FLIPS_PER_REQUEST = 100
+
+
 class AntiCheatservice:
-    
-    def __init__(self):
-        self.max_flips_per_minute = 30
-    
+    def _get_animation_duration_ms(self, animation_speed_purchases: int) -> int:
+        scale = ANIMATION_SPEED_SCALE ** max(0, animation_speed_purchases)
+        duration = MIN_FLIP_ANIMATION_MS + (
+            (BASE_FLIP_ANIMATION_MS - MIN_FLIP_ANIMATION_MS) * scale
+        )
+        return round(duration)
+
+    def _get_rate_limit(self, user_id: int) -> dict[str, int]:
+        conn = get_conn()
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT owned_coins, animation_speed_purchases
+            FROM User_stats
+            WHERE user_id = ?
+            """,
+            (user_id,),
+        )
+        row = cursor.fetchone()
+        conn.close()
+
+        owned_coins = int(row["owned_coins"] or 1) if row else 1
+        animation_speed_purchases = int(row["animation_speed_purchases"] or 0) if row else 0
+        animation_duration_ms = self._get_animation_duration_ms(
+            animation_speed_purchases
+        )
+
+        requests_per_minute = max(
+            1,
+            round((60000 / animation_duration_ms) * RATE_LIMIT_TOLERANCE),
+        )
+        flips_per_minute = max(owned_coins, requests_per_minute * owned_coins)
+
+        return {
+            "owned_coins": owned_coins,
+            "animation_speed_purchases": animation_speed_purchases,
+            "animation_duration_ms": animation_duration_ms,
+            "requests_per_minute": requests_per_minute,
+            "flips_per_minute": flips_per_minute,
+        }
+
     def validate_flips(self, user_id: int, num_flips: int) -> tuple[bool, str]:
-        
         if num_flips <= 0:
             return False, "Number of flips must be positive"
-        if num_flips > 100:
-            return False, "Maximum 100 flips per request"
-        
+        if num_flips > MAX_FLIPS_PER_REQUEST:
+            return False, f"Maximum {MAX_FLIPS_PER_REQUEST} flips per request"
+
+        rate_limit = self._get_rate_limit(user_id)
+
         conn = get_conn()
         cursor = conn.cursor()
-        
-        one_minute_ago = datetime.now() - timedelta(minutes=1)
-        cursor.execute("""
-            SELECT COALESCE(SUM(flips_requested), 0) as total 
-            FROM Flip_history 
+
+        window_start = datetime.now() - timedelta(minutes=RATE_LIMIT_WINDOW_MINUTES)
+        cursor.execute(
+            """
+            SELECT COALESCE(SUM(flips_requested), 0) AS total
+            FROM Flip_history
             WHERE user_id = ? AND flip_time > ?
-        """, (user_id, one_minute_ago))
-        
+            """,
+            (user_id, window_start),
+        )
+
         result = cursor.fetchone()
         conn.close()
-        
-        total_flips = result['total'] if result else 0
-        
-        if total_flips + num_flips > self.max_flips_per_minute:
-            return False, f"Rate limit exceeded. Max {self.max_flips_per_minute} flips per minute"
-        
+
+        total_flips = int(result["total"] or 0) if result else 0
+        max_flips_per_minute = rate_limit["flips_per_minute"]
+
+        if total_flips + num_flips > max_flips_per_minute:
+            return (
+                False,
+                "Rate limit exceeded. "
+                f"Max {max_flips_per_minute} flips per minute at your current "
+                f"{rate_limit['owned_coins']} coin(s) and "
+                f"{rate_limit['animation_duration_ms']} ms animation speed",
+            )
+
         return True, "OK"
-    
+
+    def validate_flip_request(self, user_id: int, num_flips: int) -> tuple[bool, str]:
+        return self.validate_flips(user_id, num_flips)
+
     def record_flips(self, user_id: int, num_flips: int):
-    
         conn = get_conn()
         cursor = conn.cursor()
-        cursor.execute("""
+        cursor.execute(
+            """
             INSERT INTO Flip_history (user_id, flips_requested, flip_time)
             VALUES (?, ?, ?)
-        """, (user_id, num_flips, datetime.now()))
+            """,
+            (user_id, num_flips, datetime.now()),
+        )
         conn.commit()
         conn.close()
 
-        
         return True, "OK"
 
-    
+
 anti_cheat = AntiCheatservice()

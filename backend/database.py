@@ -20,7 +20,8 @@ def create_database():
     cur = conn.cursor()
 
     # Basic tables without over-engineering
-    cur.execute("""
+    cur.execute(
+        """
         CREATE TABLE IF NOT EXISTS Users (
             user_id INTEGER PRIMARY KEY AUTOINCREMENT,
             username TEXT UNIQUE NOT NULL,
@@ -29,9 +30,11 @@ def create_database():
             salt TEXT NOT NULL,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
-    """)
+    """
+    )
 
-    cur.execute("""
+    cur.execute(
+        """
         CREATE TABLE IF NOT EXISTS Auth(
             auth_id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER,
@@ -41,9 +44,11 @@ def create_database():
             session_expiry DATETIME,
             FOREIGN KEY (user_id) REFERENCES Users(user_id)
         )
-    """)
+    """
+    )
 
-    cur.execute("""
+    cur.execute(
+        """
         CREATE TABLE IF NOT EXISTS User_stats(
             user_id INTEGER PRIMARY KEY,
             flips INTEGER DEFAULT 0,
@@ -59,12 +64,20 @@ def create_database():
             slider_wiggle_purchases INTEGER DEFAULT 0,
             flip_multiplier_purchases INTEGER DEFAULT 0,
             extra_coin_purchases INTEGER DEFAULT 0,
+            animation_speed_purchases INTEGER DEFAULT 0,
+            streak_bonus_purchases INTEGER DEFAULT 0,
+            heads_streak_current INTEGER DEFAULT 0,
+            tails_streak_current INTEGER DEFAULT 0,
+            heads_streak_best INTEGER DEFAULT 0,
+            tails_streak_best INTEGER DEFAULT 0,
             FOREIGN KEY(user_id) REFERENCES Users(user_id)
         )
-    """)
+    """
+    )
 
     # Simple flip history for rate limiting only
-    cur.execute("""
+    cur.execute(
+        """
         CREATE TABLE IF NOT EXISTS Flip_history(
             flip_id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER,
@@ -72,10 +85,11 @@ def create_database():
             flips_requested INTEGER,
             FOREIGN KEY(user_id) REFERENCES Users(user_id)
         )
-    """)
+    """
+    )
 
-
-    cur.execute("""
+    cur.execute(
+        """
         CREATE TABLE IF NOT EXISTS SecurityQuestions(
             security_question_id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER NOT NULL,
@@ -83,10 +97,48 @@ def create_database():
             answer_hash TEXT NOT NULL,
             FOREIGN KEY(user_id) REFERENCES Users(user_id)
         )
-    """)
+    """
+    )
 
     conn.commit()
     conn.close()
+
+
+def add_user_stats_columns():
+    conn = get_conn()
+    cursor = conn.cursor()
+
+    cursor.execute("PRAGMA table_info(User_stats)")
+    columns = {column[1] for column in cursor.fetchall()}
+
+    additions = {
+        "heads_currency": "INTEGER DEFAULT 0",
+        "tails_currency": "INTEGER DEFAULT 0",
+        "heads_boost": "INTEGER DEFAULT 0",
+        "owned_coins": "INTEGER DEFAULT 1",
+        "heads_total": "INTEGER DEFAULT 0",
+        "tails_total": "INTEGER DEFAULT 0",
+        "selected_heads_chance": "REAL DEFAULT 50",
+        "base_heads_chance": "REAL DEFAULT 50",
+        "effective_heads_chance": "REAL DEFAULT 50",
+        "slider_wiggle_purchases": "INTEGER DEFAULT 0",
+        "flip_multiplier_purchases": "INTEGER DEFAULT 0",
+        "extra_coin_purchases": "INTEGER DEFAULT 0",
+        "animation_speed_purchases": "INTEGER DEFAULT 0",
+        "streak_bonus_purchases": "INTEGER DEFAULT 0",
+        "heads_streak_current": "INTEGER DEFAULT 0",
+        "tails_streak_current": "INTEGER DEFAULT 0",
+        "heads_streak_best": "INTEGER DEFAULT 0",
+        "tails_streak_best": "INTEGER DEFAULT 0",
+    }
+
+    for name, definition in additions.items():
+        if name not in columns:
+            cursor.execute(f"ALTER TABLE User_stats ADD COLUMN {name} {definition}")
+
+    conn.commit()
+    conn.close()
+
 
 def add_password_reset_columns():
     conn = get_conn()
