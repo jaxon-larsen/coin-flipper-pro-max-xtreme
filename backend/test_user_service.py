@@ -4,7 +4,7 @@ import os
 import pytest
 import sqlite3
 from unittest.mock import patch, MagicMock
-from User_Services import create_user, get_user, login_user, get_user_stats
+from user_service import create_user, get_user, login_user, get_user_stats
 from database import get_conn  # Add this import
 from hash import password_hash
 
@@ -41,12 +41,12 @@ def test_db():
     conn.close()
 
 
-# Mock the Auth_Services functions
+# Mock the auth service functions
 @pytest.fixture
 def mock_auth_services():
-    with patch("User_Services.check_account_locked") as mock_check_locked, patch(
-        "User_Services.record_login_attempts"
-    ) as mock_record, patch("User_Services.reset_login_attempts") as mock_reset:
+    with patch("user_service.check_account_locked") as mock_check_locked, patch(
+        "user_service.record_login_attempts"
+    ) as mock_record, patch("user_service.reset_login_attempts") as mock_reset:
 
         # Set default return values
         mock_check_locked.return_value = False
@@ -451,7 +451,7 @@ class TestUserWorkflow:
 class TestErrorHandling:
     def test_database_connection_error(self):
         """Test handling of database connection errors"""
-        with patch("User_Services.get_conn") as mock_get_conn:
+        with patch("user_service.get_conn") as mock_get_conn:
             mock_get_conn.side_effect = sqlite3.Error("Connection error")
 
             with pytest.raises(sqlite3.Error):
@@ -465,7 +465,7 @@ class TestErrorHandling:
     def test_create_user_rollback_on_error(self, test_db):
         """Test that transaction is rolled back on error"""
         # This will fail because of a forced SecurityQuestions insert error
-        with patch("User_Services.get_conn") as mock_get_conn:
+        with patch("user_service.get_conn") as mock_get_conn:
             mock_conn = MagicMock()
             mock_cursor = MagicMock()
 

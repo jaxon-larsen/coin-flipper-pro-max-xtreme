@@ -6,7 +6,7 @@ import time
 from typing import Optional
 from datetime import datetime
 from fastapi.responses import JSONResponse
-from FactorAuth import authentication_email
+from factor_auth import authentication_email
 from fastapi import FastAPI, Query, HTTPException, Cookie, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, EmailStr
@@ -18,10 +18,10 @@ from database import (
     add_security_question_columns,
     add_user_stats_columns,
 )
-from User_Services import create_user, login_user
+from user_service import create_user, login_user
 from hash import validate, password_hash, blake_hash, clean_input
-from anticheatService import anti_cheat
-from Auth_Services import (
+from anti_cheat_service import anti_cheat
+from auth_service import (
     create_session,
     delete_session,
     cleanup_expired_sessions,
@@ -30,7 +30,7 @@ from Auth_Services import (
     create_password_reset_token,
     get_reset_question_by_token,
 )
-from Game_Services import (
+from game_service import (
     apply_flip_results,
     apply_purchase,
     get_user_progression,

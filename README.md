@@ -62,16 +62,16 @@ This starts:
 
 - `backend/main.py`: FastAPI entrypoint, startup initialization, auth routes, player routes, shop routes, and flip route
 - `backend/database.py`: SQLite connection helpers and schema/bootstrap functions
-- `backend/User_Services.py`: User creation, lookup, login, and stats helpers
-- `backend/Auth_Services.py`: Session management, lockouts, and password reset token helpers
-- `backend/Game_Services.py`: Upgrade rules, progression building, purchases, and flip result application
-- `backend/anticheatService.py`: Flip rate limiting based on coin count and animation speed
-- `backend/FactorAuth.py`: Sends one-time login verification codes by email
+- `backend/user_service.py`: User creation, lookup, login, and stats helpers
+- `backend/auth_service.py`: Session management, lockouts, and password reset token helpers
+- `backend/game_service.py`: Upgrade rules, progression building, purchases, and flip result application
+- `backend/anti_cheat_service.py`: Flip rate limiting based on coin count and animation speed
+- `backend/factor_auth.py`: Sends one-time login verification codes by email
 - `backend/hash.py`: Native hashing/password-validation bindings used by the backend
 - `backend/libhash/`: Native hashing library sources and compiled binaries
 - `backend/libpass/`: Native input-cleaning and password-validation sources and compiled binaries
-- `backend/test_user_services.py`: User service tests
-- `backend/test_auth_services.py`: Auth service tests
+- `backend/test_user_service.py`: User service tests
+- `backend/test_auth_service.py`: Auth service tests
 
 ### Frontend
 

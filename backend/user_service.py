@@ -1,7 +1,7 @@
 import sqlite3
 
 from database import get_conn
-from Auth_Services import (
+from auth_service import (
     check_account_locked,
     record_login_attempts,
     reset_login_attempts,

@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch, MagicMock
 from datetime import datetime, timedelta
 import sqlite3
 
-from Auth_Services import (
+from auth_service import (
     record_login_attempts,
     reset_login_attempts,
     check_account_locked,
@@ -47,7 +47,7 @@ class TestAuthServices(unittest.TestCase):
         # Assert that commit was called
         self.mock_conn.commit.assert_called_once()
     
-    @patch('Auth_Services.get_conn')
+    @patch('auth_service.get_conn')
     def test_reset_login_attempts_success(self, mock_get_conn):
         """Test that reset_login_attempts correctly resets failed attempts to 0."""
         # Setup mock
