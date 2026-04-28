@@ -15,6 +15,7 @@ type PasswordValidationDetail = {
 
 // Renders the signup page and collects security questions.
 function SignUp() {
+  const REQUIRED_SECURITY_QUESTIONS = 3;
   const navigate = useNavigate();
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
@@ -35,8 +36,6 @@ function SignUp() {
   ];
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   const [questions, setQuestions] = useState([
-    { question: "", answer: "" },
-    { question: "", answer: "" },
     { question: "", answer: "" },
     { question: "", answer: "" },
     { question: "", answer: "" },
@@ -205,12 +204,15 @@ function SignUp() {
 
           <div className="progress-wrapper">
             <div className="progress-label">
-              Question {currentQuestionIndex + 1} of 5
+              Question {currentQuestionIndex + 1} of{" "}
+              {REQUIRED_SECURITY_QUESTIONS}
             </div>
             <div className="progress-bar">
               <div
                 className="progress-fill"
-                style={{ width: `${((currentQuestionIndex + 1) / 5) * 100}%` }}
+                style={{
+                  width: `${((currentQuestionIndex + 1) / REQUIRED_SECURITY_QUESTIONS) * 100}%`,
+                }}
               />
             </div>
           </div>
@@ -269,7 +271,7 @@ function SignUp() {
               Previous
             </button>
 
-            {currentQuestionIndex < 4 ? (
+            {currentQuestionIndex < REQUIRED_SECURITY_QUESTIONS - 1 ? (
               <button
                 type="button"
                 onClick={() => {

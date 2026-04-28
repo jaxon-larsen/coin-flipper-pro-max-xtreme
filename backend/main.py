@@ -41,8 +41,7 @@ from Game_Services import (
 import random
 
 import smtplib
-from email.mime.text import MIMEText
-from email.mime.multipart import MIMEMultipart
+from email.message import EmailMessage
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -207,14 +206,11 @@ def enforce_auth_rate_limit(
 
 """Sends a password reset email with the reset link."""
 def send_password_reset_email(to_email: str, reset_token: str):
-    smtp_host = os.getenv("SMTP_HOST")
-    smtp_port = int(os.getenv("SMTP_PORT", "587"))
-    smtp_user = os.getenv("SMTP_USER")
-    smtp_pass = os.getenv("SMTP_PASS")
-    from_email = os.getenv("SMTP_FROM", smtp_user)
+    gmail_user = "donotreply@coinflipperpromax.net"
+    gmail_password = os.getenv("GMAIL_APP_PASSWORD")
 
-    if not smtp_host or not smtp_user or not smtp_pass:
-        raise RuntimeError("SMTP environment variables are not configured")
+    if not gmail_password:
+        raise RuntimeError("GMAIL_APP_PASSWORD is not configured")
 
     frontend_base_url = os.getenv("FRONTEND_BASE_URL", "http://localhost:5173")
     reset_link = f"{frontend_base_url}/reset-password?token={reset_token}"
@@ -228,15 +224,15 @@ Click the link below to continue:
 If you did not request this, you can ignore this email.
 """
 
-    msg = MIMEMultipart()
+    msg = EmailMessage()
     msg["Subject"] = "Password Reset Request"
-    msg["From"] = from_email
+    msg["From"] = gmail_user
     msg["To"] = to_email
-    msg.attach(MIMEText(body, "plain"))
+    msg.set_content(body)
 
-    with smtplib.SMTP(smtp_host, smtp_port) as server:
+    with smtplib.SMTP("smtp.gmail.com", 587) as server:
         server.starttls()
-        server.login(smtp_user, smtp_pass)
+        server.login(gmail_user, gmail_password)
         server.send_message(msg)
 
 
@@ -475,9 +471,9 @@ def signup(data: SignupRequests, request: Request):
     if not valid:
         raise HTTPException(status_code=400, detail="\n".join(errors))
 
-    if len(data.security_questions) != 5:
+    if len(data.security_questions) != 3:
         raise HTTPException(
-            status_code=400, detail="Exactly 5 security questions are required"
+            status_code=400, detail="Exactly 3 security questions are required"
         )
 
     normalized_questions = []

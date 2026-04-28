@@ -20,8 +20,8 @@ def create_user(username, password, email, security_questions):
     cursor = conn.cursor()
     hashed_password, salt = password_hash(password)
     cleaned_username = clean_input(username)
-    if len(security_questions) != 5:
-        raise ValueError("Need 5 security questions")
+    if len(security_questions) != 3:
+        raise ValueError("Need 3 security questions")
 
     try:
         cursor.execute(
