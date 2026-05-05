@@ -10,11 +10,20 @@ from sqlalchemy.pool import NullPool
 load_dotenv()
 
 
+def normalize_database_url(database_url: str) -> str:
+    normalized = database_url.strip()
+    if normalized.startswith("postgres://"):
+        return normalized.replace("postgres://", "postgresql+psycopg://", 1)
+    if normalized.startswith("postgresql://"):
+        return normalized.replace("postgresql://", "postgresql+psycopg://", 1)
+    return normalized
+
+
 def get_database_url() -> str:
     database_url = os.getenv("DATABASE_URL", "").strip()
     if not database_url:
         raise RuntimeError("DATABASE_URL is required")
-    return database_url
+    return normalize_database_url(database_url)
 
 
 def _create_engine(database_url: str) -> Engine:
