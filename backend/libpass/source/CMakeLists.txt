@@ -1,6 +1,0 @@
-cmake_minimum_required(VERSION 4.1)
-project(libpass C)
-
-set(CMAKE_C_STANDARD 23)
-
-add_library(libpass SHARED library.c)

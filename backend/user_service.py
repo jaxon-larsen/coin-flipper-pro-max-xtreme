@@ -1,12 +1,8 @@
-import sqlite3
+from sqlalchemy.exc import IntegrityError
 
-from database import get_conn
-from auth_service import (
-    check_account_locked,
-    record_login_attempts,
-    reset_login_attempts,
-)
-from hash import password_hash, clean_input
+from .auth_service import check_account_locked, record_login_attempts, reset_login_attempts
+from .database import execute, fetch_one, transaction
+from .hash import clean_input, password_hash, verify_password
 
 
 """Normalizes a security answer before it is stored or compared."""
@@ -16,107 +12,149 @@ def normalize_security_answer(answer: str) -> str:
 
 """Creates a user account with stats, auth data, and security questions."""
 def create_user(username, password, email, security_questions):
-    conn = get_conn()
-    cursor = conn.cursor()
-    hashed_password, salt = password_hash(password)
-    cleaned_username = clean_input(username)
+    cleaned_username = clean_input(username).strip()
+    cleaned_email = clean_input(email).strip().lower()
+    hashed_password, _ = password_hash(password)
     if len(security_questions) != 3:
         raise ValueError("Need 3 security questions")
 
     try:
-        cursor.execute(
-            "INSERT INTO Users(username,password_hash,email,salt) VALUES(?,?,?,?)",
-            (cleaned_username, hashed_password, email, salt),  # replace/change later
-        )
-        user_id = cursor.lastrowid
-
-        cursor.execute("INSERT INTO User_stats(user_id) VALUES(?)", (user_id,))
-        cursor.execute("INSERT INTO Auth (user_id) VALUES(?)", (user_id,))
-
-        for item in security_questions:
-            question_text = item["question_text"].strip()
-            normalized_answer = normalize_security_answer(item["answer"])
-            answer_hash, answer_salt = password_hash(normalized_answer)
-
-            cursor.execute(
+        with transaction() as conn:
+            user_row = fetch_one(
+                conn,
                 """
-                INSERT INTO SecurityQuestions(user_id, question_text, answer_hash, answer_salt)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO Users (username, password_hash, email, salt)
+                VALUES (:username, :password_hash, :email, :salt)
+                RETURNING user_id
                 """,
-                (user_id, question_text, answer_hash, answer_salt),
+                {
+                    "username": cleaned_username,
+                    "password_hash": hashed_password,
+                    "email": cleaned_email,
+                    "salt": "",
+                },
+            )
+            if user_row is None:
+                raise ValueError("Failed to create user")
+
+            user_id = int(user_row["user_id"])
+
+            execute(
+                conn,
+                """
+                INSERT INTO User_stats (user_id) VALUES (:user_id)
+                """,
+                {
+                    "user_id": user_id,
+                },
+            )
+            execute(
+                conn,
+                """
+                INSERT INTO Auth (user_id) VALUES (:user_id)
+                """,
+                {
+                    "user_id": user_id,
+                },
             )
 
-        conn.commit()
-        return user_id
+            for item in security_questions:
+                question_text = clean_input(item["question_text"]).strip()
+                normalized_answer = normalize_security_answer(item["answer"])
+                answer_hash, _ = password_hash(normalized_answer)
+                execute(
+                    conn,
+                    """
+                    INSERT INTO SecurityQuestions (
+                        user_id,
+                        question_text,
+                        answer_hash,
+                        answer_salt
+                    )
+                    VALUES (:user_id, :question_text, :answer_hash, :answer_salt)
+                    """,
+                    {
+                        "user_id": user_id,
+                        "question_text": question_text,
+                        "answer_hash": answer_hash,
+                        "answer_salt": "",
+                    },
+                )
 
-    except sqlite3.IntegrityError as e:
-        conn.rollback()
-        raise e
-    finally:
-        conn.close()
+            return user_id
+    except IntegrityError:
+        raise
+
 
 """Returns a user record by username."""
 def get_user(username):
-    conn = get_conn()
-    cursor = conn.cursor()
-    cleaned_username = clean_input(username)
-    cursor.execute("SELECT * FROM users WHERE username = ?", (cleaned_username,))
-    user = cursor.fetchone()
-    conn.close()
-
+    cleaned_username = clean_input(username).strip()
+    with transaction() as conn:
+        user = fetch_one(
+            conn,
+            """
+            SELECT *
+            FROM Users
+            WHERE username = :username
+            """,
+            {
+                "username": cleaned_username,
+            },
+        )
     return dict(user) if user else None
+
 
 """Verifies login credentials and returns the user on success."""
 def login_user(username, password):
-    conn = get_conn()
-    cursor = conn.cursor()
-    cleaned_username = clean_input(username)
-    cursor.execute("SELECT * FROM users WHERE username = ?", (cleaned_username,))
-    user = cursor.fetchone()
+    cleaned_username = clean_input(username).strip()
+    with transaction() as conn:
+        user = fetch_one(
+            conn,
+            """
+            SELECT *
+            FROM Users
+            WHERE username = :username
+            """,
+            {
+                "username": cleaned_username,
+            },
+        )
 
-    if not user:
-        conn.close()
-        return {"error": "Invalid username or password"}
+        if not user:
+            return {"error": "Invalid username or password"}
 
-    user_id = user["user_id"]
-    user_salt = user["salt"]
-    hashed_password = password_hash(password, user_salt)
-    if check_account_locked(conn, user_id):
-        conn.close()
-        return {"error": "Account locked. Please try again later"}
+        user_id = int(user["user_id"])
+        if check_account_locked(conn, user_id):
+            return {"error": "Account locked. Please try again later"}
 
-    if user["password_hash"] != hashed_password:
-        record_login_attempts(conn, user_id)
-        conn.close()
-        return {"error": "Invalid username or password"}
+        if not verify_password(password, str(user["password_hash"])):
+            record_login_attempts(conn, user_id)
+            return {"error": "Invalid username or password"}
 
-    reset_login_attempts(conn, user_id)
-
-    user_dict = dict(user)
-    conn.close()
-    return user_dict
+        reset_login_attempts(conn, user_id)
+        return dict(user)
 
 
 """Returns the stored stats for a user."""
 def get_user_stats(username):
-    conn = get_conn()
-    cursor = conn.cursor()
-    cleaned_username = clean_input(username)
-    cursor.execute(
-        """
-        SELECT
-            User_stats.flips,
-            User_stats.heads_currency,
-            User_stats.tails_currency,
-            User_stats.heads_total,
-            User_stats.tails_total,
-            User_stats.owned_coins
-        FROM User_stats
-        JOIN Users ON User_stats.user_id = Users.user_id
-        WHERE username = ?
-        """,
-        (cleaned_username,),
-    )
-    stats = cursor.fetchone()
-    conn.close()
+    cleaned_username = clean_input(username).strip()
+    with transaction() as conn:
+        stats = fetch_one(
+            conn,
+            """
+            SELECT
+                User_stats.flips,
+                User_stats.heads_currency,
+                User_stats.tails_currency,
+                User_stats.heads_total,
+                User_stats.tails_total,
+                User_stats.owned_coins
+            FROM User_stats
+            JOIN Users ON User_stats.user_id = Users.user_id
+            WHERE Users.username = :username
+            """,
+            {
+                "username": cleaned_username,
+            },
+        )
     return dict(stats) if stats else None

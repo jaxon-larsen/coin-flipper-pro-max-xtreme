@@ -1,6 +1,6 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
-from database import get_conn
+from .database import execute, fetch_one, transaction
 
 BASE_FLIP_ANIMATION_MS = 1000
 MIN_FLIP_ANIMATION_MS = 100
@@ -9,8 +9,13 @@ RATE_LIMIT_WINDOW_MINUTES = 1
 RATE_LIMIT_TOLERANCE = 1.25
 
 
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 class AntiCheatservice:
     """Calculates the animation time for a user's current upgrades."""
+
     def _get_animation_duration_ms(self, animation_speed_purchases: int) -> int:
         scale = ANIMATION_SPEED_SCALE ** max(0, animation_speed_purchases)
         duration = MIN_FLIP_ANIMATION_MS + (
@@ -19,19 +24,20 @@ class AntiCheatservice:
         return round(duration)
 
     """Builds the current flip rate limit for a user."""
+
     def _get_rate_limit(self, user_id: int) -> dict[str, int]:
-        conn = get_conn()
-        cursor = conn.cursor()
-        cursor.execute(
-            """
-            SELECT owned_coins, animation_speed_purchases
-            FROM User_stats
-            WHERE user_id = ?
-            """,
-            (user_id,),
-        )
-        row = cursor.fetchone()
-        conn.close()
+        with transaction() as conn:
+            row = fetch_one(
+                conn,
+                """
+                SELECT owned_coins, animation_speed_purchases
+                FROM User_stats
+                WHERE user_id = :user_id
+                """,
+                {
+                    "user_id": user_id,
+                },
+            )
 
         owned_coins = int(row["owned_coins"] or 1) if row else 1
         animation_speed_purchases = int(row["animation_speed_purchases"] or 0) if row else 0
@@ -54,27 +60,28 @@ class AntiCheatservice:
         }
 
     """Checks whether a flip request stays inside the current limit."""
+
     def validate_flips(self, user_id: int, num_flips: int) -> tuple[bool, str]:
         if num_flips <= 0:
             return False, "Number of flips must be positive"
 
         rate_limit = self._get_rate_limit(user_id)
+        window_start = utcnow() - timedelta(minutes=RATE_LIMIT_WINDOW_MINUTES)
 
-        conn = get_conn()
-        cursor = conn.cursor()
-
-        window_start = datetime.now() - timedelta(minutes=RATE_LIMIT_WINDOW_MINUTES)
-        cursor.execute(
-            """
-            SELECT COALESCE(SUM(flips_requested), 0) AS total
-            FROM Flip_history
-            WHERE user_id = ? AND flip_time > ?
-            """,
-            (user_id, window_start),
-        )
-
-        result = cursor.fetchone()
-        conn.close()
+        with transaction() as conn:
+            result = fetch_one(
+                conn,
+                """
+                SELECT COALESCE(SUM(flips_requested), 0) AS total
+                FROM Flip_history
+                WHERE user_id = :user_id
+                  AND flip_time > :window_start
+                """,
+                {
+                    "user_id": user_id,
+                    "window_start": window_start,
+                },
+            )
 
         total_flips = int(result["total"] or 0) if result else 0
         max_flips_per_minute = rate_limit["flips_per_minute"]
@@ -91,22 +98,26 @@ class AntiCheatservice:
         return True, "OK"
 
     """Validates an incoming flip request."""
+
     def validate_flip_request(self, user_id: int, num_flips: int) -> tuple[bool, str]:
         return self.validate_flips(user_id, num_flips)
 
     """Records a successful flip request for later rate limiting."""
+
     def record_flips(self, user_id: int, num_flips: int):
-        conn = get_conn()
-        cursor = conn.cursor()
-        cursor.execute(
-            """
-            INSERT INTO Flip_history (user_id, flips_requested, flip_time)
-            VALUES (?, ?, ?)
-            """,
-            (user_id, num_flips, datetime.now()),
-        )
-        conn.commit()
-        conn.close()
+        with transaction() as conn:
+            execute(
+                conn,
+                """
+                INSERT INTO Flip_history (user_id, flips_requested, flip_time)
+                VALUES (:user_id, :num_flips, :flip_time)
+                """,
+                {
+                    "user_id": user_id,
+                    "num_flips": num_flips,
+                    "flip_time": utcnow(),
+                },
+            )
 
         return True, "OK"
 

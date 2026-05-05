@@ -20,13 +20,11 @@ __pycache__/
 *.py[cod]
 *.pyo
 *.pyd
+.pytest_cache/
+.pytest-tmp/
 .venv/
 venv/
 env/
-
-# Local database and runtime state
-*.sqlite
-*.sqlite3
 
 # Local environment/config files
 .env
@@ -43,5 +41,3 @@ env/
 *.njsproj
 *.sln
 *.sw?
-
-backend/coin_flip_db.db

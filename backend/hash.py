@@ -1,113 +1,83 @@
-import ctypes
-import sys
-from pathlib import Path
+import hashlib
+import re
+import secrets
+import unicodedata
 
-_LIBHASH_DIR = Path(__file__).resolve().parent / "libhash"
+try:
+    from argon2 import PasswordHasher
+    from argon2.exceptions import VerifyMismatchError
+except ImportError:  # pragma: no cover - exercised only when argon2-cffi is missing
+    PasswordHasher = None
+    VerifyMismatchError = Exception
 
-if sys.platform == "win32":
-    _hasher = ctypes.CDLL(str(_LIBHASH_DIR / "libhashing.dll"))
-elif sys.platform == "darwin":
-    _hasher = ctypes.CDLL(str(_LIBHASH_DIR / "libhashing.dylib"))
-else:
-    _hasher = ctypes.CDLL(str(_LIBHASH_DIR / "libhashing.so"))
-_hasher.Argon2.restype = ctypes.POINTER(ctypes.c_ubyte)
-_hasher.Argon2.argtypes = [
-    ctypes.POINTER(ctypes.c_ubyte),
-    ctypes.c_int,
-    ctypes.POINTER(ctypes.c_ubyte),
-    ctypes.c_int,
+_PASSWORD_HASHER = PasswordHasher() if PasswordHasher is not None else None
+_MIN_INPUT_LEN = 8
+
+_PASSWORD_RULES: list[tuple[str, re.Pattern[str] | None, str]] = [
+    ("min_length", None, f"Password must be at least {_MIN_INPUT_LEN} characters long"),
+    ("uppercase", re.compile(r"[A-Z]"), "Password must contain at least one uppercase letter"),
+    ("lowercase", re.compile(r"[a-z]"), "Password must contain at least one lowercase letter"),
+    ("digit", re.compile(r"\d"), "Password must contain at least one number"),
+    (
+        "symbol",
+        re.compile(r"""[ !"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~]"""),
+        "Password must contain at least one symbol",
+    ),
 ]
-_hasher.BLAKEhash.restype = ctypes.POINTER(ctypes.c_ubyte)
-_hasher.BLAKEhash.argtypes = [
-    ctypes.POINTER(ctypes.c_ubyte),
-    ctypes.c_int,
-    ctypes.c_int,
-]
 
-_LIBPASS_DIR = Path(__file__).resolve().parent / "libpass"
-if sys.platform == "win32":
-    _pass = ctypes.CDLL(str(_LIBPASS_DIR / "libpass.dll"))
-elif sys.platform == "darwin":
-    _pass = ctypes.CDLL(str(_LIBPASS_DIR / "libpass.dylib"))
-else:
-    _pass = ctypes.CDLL(str(_LIBPASS_DIR / "libpass.so"))
 
-_pass.cleaninput.restype = None
-_pass.cleaninput.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p]
-_pass.numerrors.restype = ctypes.c_int
-_pass.min_input_len.restype = ctypes.c_int
-NUMERRORS = _pass.numerrors()
-class _validate(ctypes.Structure):
-    _fields_ = [("valid", ctypes.c_bool),
-                ("errors", ctypes.c_bool*NUMERRORS),
-                ("numerrors", ctypes.c_int)]
-_pass.validate_password.restype = _validate
-_pass.validate_password.argtypes = [ctypes.c_char_p,
-    ctypes.c_int]
-_pass.get_messages.restype = ctypes.POINTER(ctypes.c_char_p)
-_error_messages = _pass.get_messages()
-# when checking passwords the salt needs to be set to the salt of the username that's being checked against
-# non-deterministic without salt
-# Hashes a password and optionally reuses a provided salt.
-def password_hash(password: str, set_salt: str = ""):
-    no_set_salt_bool = True
-    salt_bytes = None
+def clean_input(dirtyinput: str) -> str:
+    normalized = unicodedata.normalize("NFKC", dirtyinput or "")
+    return "".join(char for char in normalized if char.isprintable())
 
-    if set_salt:
-        salt_bytes = bytes.fromhex(set_salt)
 
-    if salt_bytes and len(salt_bytes) == 16:
-        salt_buffer = ctypes.create_string_buffer(salt_bytes, 16)
-        no_set_salt_bool = False
-    else:
-        salt_buffer = ctypes.create_string_buffer(16)
-
-    password_bytes = password.encode()
-    val = _hasher.Argon2(
-        ctypes.cast(
-            ctypes.c_char_p(password_bytes), typ=ctypes.POINTER(ctypes.c_ubyte)
-        ),
-        len(password),
-        ctypes.cast(salt_buffer, ctypes.POINTER(ctypes.c_ubyte)),
-        no_set_salt_bool,
+def _scrypt_hash(password: str, salt_hex: str | None = None) -> tuple[str, str]:
+    salt = bytes.fromhex(salt_hex) if salt_hex else secrets.token_bytes(16)
+    derived_key = hashlib.scrypt(
+        clean_input(password).encode("utf-8"),
+        salt=salt,
+        n=2**14,
+        r=8,
+        p=1,
+        dklen=32,
     )
-    hashedval = bytes(val[i] for i in range(64)).hex()
-
-    if no_set_salt_bool:
-        salt = salt_buffer.raw.hex()
-        return hashedval, salt
-
-    return hashedval
+    return f"scrypt${salt.hex()}${derived_key.hex()}", salt.hex()
 
 
-# deterministic
-# Returns a deterministic BLAKE hash for a message.
-def blake_hash(message: str, bytes_returned: int = 16):
-    message_bytes = message.encode()
-    hashed_val = _hasher.BLAKEhash(
-        ctypes.cast(ctypes.c_char_p(message_bytes), typ=ctypes.POINTER(ctypes.c_ubyte)),
-        len(message),
-        bytes_returned,
-    )
-    return bytes(hashed_val[i] for i in range(bytes_returned)).hex()
+def password_hash(password: str) -> tuple[str, str]:
+    cleaned_password = clean_input(password)
+    if _PASSWORD_HASHER is not None:
+        hashed = _PASSWORD_HASHER.hash(cleaned_password)
+        return hashed, ""
 
-# Removes unsupported characters from input text.
-def clean_input(dirtyinput:str):
-    cleanedinput = ctypes.create_string_buffer(len(dirtyinput) + 1)
-    _pass.cleaninput(dirtyinput.encode(), len(dirtyinput), cleanedinput)
-    return cleanedinput.value.decode()
+    hashed, salt = _scrypt_hash(cleaned_password)
+    return hashed, salt
 
-# Validates a password against the native password rules.
-def validate(password:str):
-    password = clean_input(password)
-    valid = _pass.validate_password(password.encode(), len(password))
-    error_messages = []
-    for i in range(NUMERRORS):
-        if valid.errors[i]:
-            error_messages.append(_error_messages[i].decode())
-    return valid.valid, error_messages
 
-# Returns the minimum allowed password length.
-def get_min_input_len():
-    min_input_len = _pass.min_input_len()
-    return min_input_len
+def verify_password(password: str, hashed_password: str) -> bool:
+    cleaned_password = clean_input(password)
+
+    if hashed_password.startswith("scrypt$"):
+        _, salt_hex, expected_hash = hashed_password.split("$", 2)
+        recalculated_hash, _ = _scrypt_hash(cleaned_password, salt_hex)
+        return secrets.compare_digest(recalculated_hash.split("$", 2)[2], expected_hash)
+
+    if _PASSWORD_HASHER is None:
+        return False
+
+    try:
+        return _PASSWORD_HASHER.verify(hashed_password, cleaned_password)
+    except VerifyMismatchError:
+        return False
+def validate(password: str):
+    cleaned_password = clean_input(password)
+    error_messages: list[str] = []
+
+    if len(cleaned_password) < _MIN_INPUT_LEN:
+        error_messages.append(_PASSWORD_RULES[0][2])
+
+    for _, pattern, message in _PASSWORD_RULES[1:]:
+        if pattern is not None and not pattern.search(cleaned_password):
+            error_messages.append(message)
+
+    return len(error_messages) == 0, error_messages

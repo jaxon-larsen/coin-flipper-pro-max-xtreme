@@ -1,15 +1,11 @@
-# Web Framework & Server
-fastapi
-uvicorn
-
-# Database Toolkit (ORM)
-sqlalchemy
-
-# Session Management & Security
-itsdangerous
-python-multipart
-
-# Optional but Recommended
-pydantic
+argon2-cffi
 email-validator
+fastapi
+httpx
+pydantic
+psycopg[binary]
+pytest
 python-dotenv
+python-multipart
+sqlalchemy
+uvicorn

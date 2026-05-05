@@ -1,48 +1,34 @@
 from contextlib import asynccontextmanager
 from collections import defaultdict, deque
 import os
+import random
 from threading import Lock
 import time
 from typing import Optional
-from datetime import datetime
-from fastapi.responses import JSONResponse
-from factor_auth import authentication_email
-from fastapi import FastAPI, Query, HTTPException, Cookie, Request
+
+from dotenv import load_dotenv
+from fastapi import Cookie, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, EmailStr
 
-from database import (
-    create_database,
-    get_conn,
-    add_password_reset_columns,
-    add_security_question_columns,
-    add_user_stats_columns,
-)
-from user_service import create_user, login_user
-from hash import validate, password_hash, blake_hash, clean_input
-from anti_cheat_service import anti_cheat
-from auth_service import (
+from .anti_cheat_service import anti_cheat
+from .auth_service import (
+    cleanup_expired_sessions,
     create_session,
     delete_session,
-    cleanup_expired_sessions,
-    add_session_columns,
     get_user_from_session,
-    create_password_reset_token,
-    get_reset_question_by_token,
 )
-from game_service import (
+from .database import check_database_connection, create_schema, fetch_one, get_conn
+from .game_service import (
+    SHOP_ITEMS,
     apply_flip_results,
     apply_purchase,
     get_user_progression,
     set_selected_heads_chance,
-    SHOP_ITEMS,
 )
-
-import random
-
-import smtplib
-from email.message import EmailMessage
-from dotenv import load_dotenv
+from .hash import validate
+from .user_service import create_user, login_user
 
 load_dotenv()
 
@@ -79,45 +65,36 @@ class ProbabilityRequest(BaseModel):
     selected_heads_chance: int
 
 
-class ForgotPasswordRequest(BaseModel):
-    email: EmailStr
-
-
-class ResetPasswordRequest(BaseModel):
-    token: str
-    answer: str
-    new_password: str
-
-
-class OTPRequest(BaseModel):
-    user_id: int
-    otp: str
+def parse_allowed_origins() -> list[str]:
+    configured = os.getenv("ALLOWED_ORIGINS", "").strip()
+    if configured:
+        return [origin.strip() for origin in configured.split(",") if origin.strip()]
+    app_base_url = os.getenv("APP_BASE_URL", "http://localhost:5173").strip()
+    return [
+        app_base_url,
+        "http://127.0.0.1:5173",
+    ]
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    create_database()
-    add_session_columns()
-    add_password_reset_columns()
-    add_security_question_columns()
-    add_user_stats_columns()
+    check_database_connection()
+    create_schema()
     cleanup_expired_sessions()
     yield
 
 
 app = FastAPI(lifespan=lifespan)
 
-
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=parse_allowed_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 
-"""Reads a progression field as a float or raises an error."""
 def require_progression_float(progression: dict, key: str) -> float:
     value = progression.get(key)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -125,7 +102,6 @@ def require_progression_float(progression: dict, key: str) -> float:
     return float(value)
 
 
-"""Reads a progression field as an integer or raises an error."""
 def require_progression_int(progression: dict, key: str) -> int:
     value = progression.get(key)
     if isinstance(value, bool):
@@ -137,16 +113,19 @@ def require_progression_int(progression: dict, key: str) -> int:
     raise HTTPException(status_code=500, detail=f"Invalid progression field: {key}")
 
 
-"""Adds the username to a progression payload."""
 def attach_username_to_progression(progression: dict) -> dict:
-    conn = get_conn()
-    cursor = conn.cursor()
-    cursor.execute(
-        "SELECT username FROM Users WHERE user_id = ?",
-        (progression["user_id"],),
-    )
-    user_row = cursor.fetchone()
-    conn.close()
+    with get_conn() as conn:
+        user_row = fetch_one(
+            conn,
+            """
+            SELECT username
+            FROM Users
+            WHERE user_id = :user_id
+            """,
+            {
+                "user_id": progression["user_id"],
+            },
+        )
 
     if not user_row:
         raise HTTPException(status_code=404, detail="User not found")
@@ -155,20 +134,20 @@ def attach_username_to_progression(progression: dict) -> dict:
     return progression
 
 
-"""Clears the in-memory auth rate-limit state."""
 def reset_auth_rate_limits() -> None:
     with _AUTH_RATE_LIMIT_LOCK:
         _AUTH_RATE_LIMITS.clear()
 
 
-"""Returns the best available client IP for rate limiting."""
 def _get_client_ip(request: Request) -> str:
+    forwarded_for = request.headers.get("x-forwarded-for")
+    if forwarded_for:
+        return forwarded_for.split(",")[0].strip()
     if request.client and request.client.host:
         return request.client.host
     return "unknown"
 
 
-"""Applies a single in-memory rate-limit bucket."""
 def _enforce_rate_limit(bucket_key: tuple[str, str], limit: int) -> None:
     now = time.monotonic()
     window_start = now - AUTH_RATE_LIMIT_WINDOW_SECONDS
@@ -188,7 +167,6 @@ def _enforce_rate_limit(bucket_key: tuple[str, str], limit: int) -> None:
         request_times.append(now)
 
 
-"""Applies auth rate limits by IP and by user identifier."""
 def enforce_auth_rate_limit(
     request: Request, *, username: Optional[str], action: str
 ) -> None:
@@ -204,40 +182,12 @@ def enforce_auth_rate_limit(
             )
 
 
-"""Sends a password reset email with the reset link."""
-def send_password_reset_email(to_email: str, reset_token: str):
-    gmail_user = "donotreply@coinflipperpromax.net"
-    gmail_password = os.getenv("GMAIL_APP_PASSWORD")
-
-    if not gmail_password:
-        raise RuntimeError("GMAIL_APP_PASSWORD is not configured")
-
-    frontend_base_url = os.getenv("FRONTEND_BASE_URL", "http://localhost:5173")
-    reset_link = f"{frontend_base_url}/reset-password?token={reset_token}"
-
-    body = f"""
-You requested a password reset.
-
-Click the link below to continue:
-{reset_link}
-
-If you did not request this, you can ignore this email.
-"""
-
-    msg = EmailMessage()
-    msg["Subject"] = "Password Reset Request"
-    msg["From"] = gmail_user
-    msg["To"] = to_email
-    msg.set_content(body)
-
-    with smtplib.SMTP("smtp.gmail.com", 587) as server:
-        server.starttls()
-        server.login(gmail_user, gmail_password)
-        server.send_message(msg)
+@app.get("/api/health")
+def healthcheck():
+    return {"ok": True}
 
 
 @app.get("/api/player/stats")
-# Returns the current player's progression.
 def player_stats(session_token: Optional[str] = Cookie(None)):
     user_id = get_user_from_session(session_token) if session_token else None
     if not user_id:
@@ -251,7 +201,6 @@ def player_stats(session_token: Optional[str] = Cookie(None)):
 
 
 @app.post("/api/player/purchase")
-# Processes a shop purchase for the logged-in user.
 def purchase_item(data: PurchaseRequest, session_token: Optional[str] = Cookie(None)):
     user_id = get_user_from_session(session_token) if session_token else None
     if not user_id:
@@ -275,7 +224,6 @@ def purchase_item(data: PurchaseRequest, session_token: Optional[str] = Cookie(N
 
 
 @app.post("/api/player/probability")
-# Updates the saved heads probability for the logged-in user.
 def update_probability(
     data: ProbabilityRequest, session_token: Optional[str] = Cookie(None)
 ):
@@ -298,13 +246,11 @@ def update_probability(
 
 
 @app.get("/api/shop-config")
-# Returns the server-side shop configuration.
 def shop_config():
     return {"items": SHOP_ITEMS}
 
 
 @app.get("/api/flip")
-# Performs one or more coin flips and updates progression.
 def flip_coin(
     flip_count: int = Query(1, ge=1),
     session_token: Optional[str] = Cookie(None),
@@ -323,7 +269,6 @@ def flip_coin(
         )
         max_allowed_flips = require_progression_int(progression, "owned_coins")
 
-        # Validate rate limit w/o recording yet
         is_valid, error_message = anti_cheat.validate_flip_request(user_id, flip_count)
         if not is_valid:
             raise HTTPException(status_code=429, detail=error_message)
@@ -334,7 +279,6 @@ def flip_coin(
             detail=f"You can only flip up to {max_allowed_flips} coin(s) right now",
         )
 
-    # Perform flips
     results = []
     heads_probability = effective_heads_chance / 100
     for _ in range(flip_count):
@@ -349,7 +293,6 @@ def flip_coin(
     streak_indices: list[int] = []
 
     if user_id:
-        # Update stats
         flip_results = apply_flip_results(user_id, flip_count, results)
         if flip_results:
             progression, heads_currency_gain, tails_currency_gain, streak_indices = (
@@ -357,7 +300,6 @@ def flip_coin(
             )
             progression = attach_username_to_progression(progression)
 
-        # Record the successful flips for limiting requests
         anti_cheat.record_flips(user_id, flip_count)
     return {
         "result": results[0],
@@ -375,68 +317,21 @@ def flip_coin(
     }
 
 
-pending_otp = {}
-
-
 @app.post("/api/login")
-# Starts login by verifying credentials and emailing an OTP.
 def login(data: LoginRequest, request: Request):
     enforce_auth_rate_limit(request, username=data.username, action="login")
     user = login_user(data.username, data.password)
-    if not user:
-        raise HTTPException(status_code=401, detail="Invalid login")
-    if "error" in user:
-        raise HTTPException(status_code=401, detail=user["error"])
-
-    try:
-        otp, expiry = authentication_email(user["email"])
-    except Exception:
+    if not user or "error" in user:
         raise HTTPException(
-            status_code=503,
-            detail="Unable to send verification code. Please try again later.",
+            status_code=401,
+            detail=user["error"] if user and "error" in user else "Invalid login",
         )
 
-    pending_otp[user["user_id"]] = (otp, expiry)
-    return JSONResponse(
-        content={
-            "message": "OTP sent",
-            "user_id": user["user_id"],
-            "otp_required": True,
-        }
-    )
-
-
-@app.post("/api/verify-otp")
-# Verifies an OTP code and creates a session.
-def verify_otp(data: OTPRequest, request: Request):
-    enforce_auth_rate_limit(request, username=str(data.user_id), action="verify-otp")
-    entry = pending_otp.get(data.user_id)
-    if not entry:
-        raise HTTPException(status_code=401, detail="No pending OTP")
-
-    otp, expiry = entry
-    if time.time() > expiry:
-        pending_otp.pop(data.user_id, None)
-        raise HTTPException(status_code=401, detail="OTP expired")
-    if data.otp != otp:
-        raise HTTPException(status_code=401, detail="Invalid OTP")
-
-    pending_otp.pop(data.user_id, None)
-    conn = get_conn()
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM users WHERE user_id = ?", (data.user_id,))
-    row = cursor.fetchone()
-    conn.close()
-    if not row:
-        raise HTTPException(status_code=401, detail="Invalid login")
-    user = dict(row)
-    # Create session
     try:
-        session_token = create_session(data.user_id)
-    except Exception:
-        raise HTTPException(status_code=500, detail="Failed to create session")
+        session_token = create_session(int(user["user_id"]))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail="Failed to create session") from exc
 
-    # Create response with user data
     response = JSONResponse(
         content={
             "message": "Login successful",
@@ -447,8 +342,6 @@ def verify_otp(data: OTPRequest, request: Request):
             },
         }
     )
-
-    # Set cookie
     response.set_cookie(
         key="session_token",
         value=session_token,
@@ -463,7 +356,6 @@ def verify_otp(data: OTPRequest, request: Request):
 
 
 @app.post("/api/signup")
-# Creates a new user account.
 def signup(data: SignupRequests, request: Request):
     enforce_auth_rate_limit(request, username=data.username, action="signup")
 
@@ -512,17 +404,15 @@ def signup(data: SignupRequests, request: Request):
         )
         return {"message": "User created successfully", "user_id": user_id}
 
-    except Exception as e:
-        # so user knows account is already made with credentials
-        if "UNIQUE constraint failed" in str(e):
+    except Exception as exc:
+        if "unique" in str(exc).lower():
             raise HTTPException(
                 status_code=400, detail="Username or email already exist"
-            )
-        raise HTTPException(status_code=500, detail=str(e))
+            ) from exc
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @app.post("/api/logout")
-# Logs out the current session.
 def logout(session_token: Optional[str] = Cookie(None)):
     if session_token:
         delete_session(session_token)
@@ -530,141 +420,3 @@ def logout(session_token: Optional[str] = Cookie(None)):
     response = JSONResponse(content={"message": "Logged out successfully"})
     response.delete_cookie("session_token", path="/")
     return response
-
-
-@app.post("/api/forgot-password")
-# Starts the password reset flow for an email address.
-def forgot_password(data: ForgotPasswordRequest, request: Request):
-    enforce_auth_rate_limit(request, username=data.email, action="forgot-password")
-    generic_message = "If that email exists, a password reset link has been sent."
-
-    conn = get_conn()
-    cursor = conn.cursor()
-    cursor.execute("SELECT user_id, email FROM Users WHERE email = ?", (data.email,))
-    user = cursor.fetchone()
-    conn.close()
-
-    if not user:
-        return {"message": generic_message}
-
-    try:
-        reset_token = create_password_reset_token(user["user_id"])
-        send_password_reset_email(user["email"], reset_token)
-
-        return {"message": generic_message}
-
-    except Exception:
-        raise HTTPException(
-            status_code=500,
-            detail="Failed to send password reset email",
-        )
-
-
-@app.get("/api/reset-password/question")
-# Returns the security question for a valid reset token.
-def get_reset_password_question(token: str):
-    result = get_reset_question_by_token(token)
-
-    if not result:
-        raise HTTPException(status_code=400, detail="Invalid token")
-
-    if "error" in result:
-        raise HTTPException(status_code=400, detail=result["error"])
-
-    return {
-        "question_text": result["question_text"],
-    }
-
-
-@app.post("/api/reset-password")
-# Resets a password after verifying the reset token and security answer.
-def reset_password(data: ResetPasswordRequest, request: Request):
-    enforce_auth_rate_limit(request, username=data.token, action="reset-password")
-    conn = get_conn()
-    cursor = conn.cursor()
-
-    cursor.execute(
-        """
-        SELECT user_id, reset_expiry, reset_question_id
-        FROM Auth
-        WHERE reset_token = ?
-    """,
-        (data.token,),
-    )
-    row = cursor.fetchone()
-
-    if not row:
-        conn.close()
-        raise HTTPException(status_code=400, detail="Invalid token")
-
-    if not row["reset_expiry"] or datetime.now() > datetime.fromisoformat(
-        row["reset_expiry"]
-    ):
-        conn.close()
-        raise HTTPException(status_code=400, detail="Token expired")
-
-    user_id = row["user_id"]
-    reset_question_id = row["reset_question_id"]
-
-    if not reset_question_id:
-        conn.close()
-        raise HTTPException(status_code=400, detail="Invalid reset state")
-
-    cursor.execute(
-        """
-        SELECT answer_hash, answer_salt
-        FROM SecurityQuestions
-        WHERE security_question_id = ? AND user_id = ?
-    """,
-        (reset_question_id, user_id),
-    )
-    question_row = cursor.fetchone()
-
-    if not question_row:
-        conn.close()
-        raise HTTPException(status_code=400, detail="Security question not found")
-
-    normalized_answer = clean_input(data.answer).strip().lower()
-    stored_answer_salt = question_row["answer_salt"]
-    if stored_answer_salt:
-        submitted_answer_hash = password_hash(normalized_answer, stored_answer_salt)
-    else:
-        submitted_answer_hash = blake_hash(normalized_answer)
-
-    if submitted_answer_hash != question_row["answer_hash"]:
-        conn.close()
-        raise HTTPException(status_code=401, detail="Incorrect security answer")
-
-    valid, errors = validate(data.new_password)
-    if not valid:
-        conn.close()
-        raise HTTPException(status_code=400, detail="\n".join(errors))
-
-    new_hash, new_salt = password_hash(data.new_password)
-
-    cursor.execute(
-        """
-        UPDATE Users
-        SET password_hash = ?, salt = ?
-        WHERE user_id = ?
-    """,
-        (new_hash, new_salt, user_id),
-    )
-
-    cursor.execute(
-        """
-    UPDATE Auth
-    SET reset_token = NULL,
-        reset_expiry = NULL,
-        reset_question_id = NULL,
-        session_token = NULL,
-        session_expiry = NULL
-    WHERE user_id = ?
-""",
-        (user_id,),
-    )
-
-    conn.commit()
-    conn.close()
-
-    return {"message": "Password reset successful"}

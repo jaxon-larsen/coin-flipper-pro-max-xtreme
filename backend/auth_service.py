@@ -1,241 +1,196 @@
+import base64
+import hashlib
+import hmac
+import os
 import secrets
+from datetime import datetime, timedelta, timezone
 
-from database import get_conn
-from datetime import datetime, timedelta
-
+from .database import execute, fetch_one, transaction
 
 MAX_LOGIN_ATTEMPTS = 5
 LOCKED_TIME = timedelta(minutes=10)
+SESSION_DURATION = timedelta(hours=1)
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _get_session_secret() -> str:
+    return os.getenv("SESSION_SECRET", "local-dev-session-secret")
+
+
+def _build_session_token() -> str:
+    raw_token = secrets.token_urlsafe(32)
+    signature = hmac.new(
+        _get_session_secret().encode("utf-8"),
+        raw_token.encode("utf-8"),
+        hashlib.sha256,
+    ).digest()
+    encoded_signature = base64.urlsafe_b64encode(signature).decode("utf-8").rstrip("=")
+    return f"{raw_token}.{encoded_signature}"
+
+
+def _coerce_datetime(value) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    return datetime.fromisoformat(str(value)).astimezone(timezone.utc)
 
 
 """Records a failed login attempt for a user."""
-def record_login_attempts(conn, user_id):
-    cursor = conn.cursor()
-
-    cursor.execute(
-        "UPDATE Auth SET failed_attempts = failed_attempts+1, last_attempt = ? WHERE user_id = ?",
-        (datetime.now(), user_id)
+def record_login_attempts(conn, user_id: int):
+    execute(
+        conn,
+        """
+        UPDATE Auth
+        SET failed_attempts = failed_attempts + 1,
+            last_attempt = :last_attempt
+        WHERE user_id = :user_id
+        """,
+        {
+            "last_attempt": utcnow(),
+            "user_id": user_id,
+        },
     )
-    conn.commit()
 
 
 """Clears the failed login counter for a user."""
-def reset_login_attempts(conn, user_id):
-    cursor = conn.cursor()
-
-    cursor.execute(
-        "UPDATE Auth SET failed_attempts = 0 WHERE user_id = ?",
-        (user_id,)
+def reset_login_attempts(conn, user_id: int):
+    execute(
+        conn,
+        """
+        UPDATE Auth
+        SET failed_attempts = 0,
+            last_attempt = NULL
+        WHERE user_id = :user_id
+        """,
+        {
+            "user_id": user_id,
+        },
     )
-    conn.commit()
 
 
 """Checks whether a user is still inside the lockout window."""
-def check_account_locked(conn, user_id):
-    cursor = conn.cursor()
-    
-    cursor.execute(
-        "SELECT failed_attempts, last_attempt FROM Auth WHERE user_id = ?",
-        (user_id,)
+def check_account_locked(conn, user_id: int) -> bool:
+    result = fetch_one(
+        conn,
+        """
+        SELECT failed_attempts, last_attempt
+        FROM Auth
+        WHERE user_id = :user_id
+        """,
+        {
+            "user_id": user_id,
+        },
     )
-    result = cursor.fetchone()
 
     if result is None:
         return False
-    
-    attempts, last_attempt = result
 
-    if attempts >= MAX_LOGIN_ATTEMPTS:
-        last_attempt = datetime.fromisoformat(last_attempt)
-        if datetime.now() - last_attempt < LOCKED_TIME:
-            return True
-        
+    attempts = int(result["failed_attempts"] or 0)
+    last_attempt = _coerce_datetime(result["last_attempt"])
+
+    if attempts >= MAX_LOGIN_ATTEMPTS and last_attempt:
+        return utcnow() - last_attempt < LOCKED_TIME
+
     return False
 
-
-"""Adds session columns for older databases that do not have them yet."""
-def add_session_columns():
-    conn = get_conn()
-    cursor = conn.cursor()
-
-    cursor.execute("PRAGMA table_info(Auth)")
-    columns = [column[1] for column in cursor.fetchall()]
-    
-    if 'session_token' not in columns:
-        cursor.execute("ALTER TABLE Auth ADD COLUMN session_token TEXT")
-    
-    if 'session_expiry' not in columns:
-        cursor.execute("ALTER TABLE Auth ADD COLUMN session_expiry DATETIME")
-    
-    conn.commit()
-    conn.close()
 
 """Deletes the session token for the current session."""
 def delete_session(session_token: str):
     if not session_token:
         return
 
-    conn = get_conn()
-    cursor = conn.cursor()
-    cursor.execute('''
-        UPDATE Auth 
-        SET session_token = NULL, session_expiry = NULL 
-        WHERE session_token = ?
-    ''', (session_token,))
-    conn.commit()
-    conn.close()
+    with transaction() as conn:
+        execute(
+            conn,
+            """
+            UPDATE Auth
+            SET session_token = NULL,
+                session_expiry = NULL
+            WHERE session_token = :session_token
+            """,
+            {
+                "session_token": session_token,
+            },
+        )
+
 
 """Removes expired sessions from the database."""
 def cleanup_expired_sessions():
-    conn = get_conn()
-    cursor = conn.cursor()
-    cursor.execute('''
-        UPDATE Auth 
-        SET session_token = NULL, session_expiry = NULL 
-        WHERE session_expiry < ?
-    ''', (datetime.now(),))
-    conn.commit()
-    rows_affected = cursor.rowcount
-    conn.close()
-    return rows_affected
+    with transaction() as conn:
+        result = execute(
+            conn,
+            """
+            UPDATE Auth
+            SET session_token = NULL,
+                session_expiry = NULL
+            WHERE session_expiry IS NOT NULL
+              AND session_expiry < :now
+            """,
+            {
+                "now": utcnow(),
+            },
+        )
+        return result.rowcount
+
 
 """Returns the user id for a valid session token."""
 def get_user_from_session(session_token: str):
     if not session_token:
         return None
 
-    conn = get_conn()
-    cursor = conn.cursor()
-    cursor.execute('''
-        SELECT user_id FROM Auth 
-        WHERE session_token = ? AND session_expiry > ?
-    ''', (session_token, datetime.now()))
-    
-    result = cursor.fetchone()
-    conn.close()
-    
-    return result['user_id'] if result else None
+    with transaction() as conn:
+        result = fetch_one(
+            conn,
+            """
+            SELECT user_id
+            FROM Auth
+            WHERE session_token = :session_token
+              AND session_expiry > :now
+            """,
+            {
+                "session_token": session_token,
+                "now": utcnow(),
+            },
+        )
 
-RESET_TOKEN_DURATION = timedelta(minutes=15)
-SESSION_DURATION = timedelta(hours=1)
+    return int(result["user_id"]) if result else None
+
 
 """Creates a new session token for a user."""
-def create_session(user_id):
-    conn = get_conn()
-    cursor = conn.cursor()
+def create_session(user_id: int) -> str:
+    session_token = _build_session_token()
+    session_expiry = utcnow() + SESSION_DURATION
 
-    session_token = secrets.token_urlsafe(32)
-    session_expiry = datetime.now() + SESSION_DURATION
+    with transaction() as conn:
+        execute(
+            conn,
+            """
+            UPDATE Auth
+            SET session_token = NULL,
+                session_expiry = NULL
+            WHERE user_id = :user_id
+            """,
+            {
+                "user_id": user_id,
+            },
+        )
+        execute(
+            conn,
+            """
+            UPDATE Auth
+            SET session_token = :session_token,
+                session_expiry = :session_expiry
+            WHERE user_id = :user_id
+            """,
+            {
+                "session_token": session_token,
+                "session_expiry": session_expiry,
+                "user_id": user_id,
+            },
+        )
 
-    cursor.execute('''
-        UPDATE Auth 
-        SET session_token = NULL, session_expiry = NULL 
-        WHERE user_id = ?
-    ''', (user_id,))
-
-    cursor.execute('''
-        UPDATE Auth 
-        SET session_token = ?, session_expiry = ? 
-        WHERE user_id = ?
-    ''', (session_token, session_expiry, user_id))
-    
-    conn.commit()
-    conn.close()
-    
     return session_token
-
-"""Creates a short-lived password reset token and selects a security question."""
-def create_password_reset_token(user_id: int):
-    conn = get_conn()
-    cursor = conn.cursor()
-
-    cursor.execute("""
-        SELECT security_question_id
-        FROM SecurityQuestions
-        WHERE user_id = ?
-        ORDER BY RANDOM()
-        LIMIT 1
-    """, (user_id,))
-    question_row = cursor.fetchone()
-
-    if not question_row:
-        conn.close()
-        raise ValueError("No security questions found for user")
-
-    reset_token = secrets.token_urlsafe(32)
-    reset_expiry = (datetime.now() + RESET_TOKEN_DURATION).isoformat()
-
-    cursor.execute("""
-        UPDATE Auth
-        SET reset_token = ?, reset_expiry = ?, reset_question_id = ?
-        WHERE user_id = ?
-    """, (
-        reset_token,
-        reset_expiry,
-        question_row["security_question_id"],
-        user_id,
-    ))
-
-    conn.commit()
-    conn.close()
-
-    return reset_token
-
-"""Looks up the active reset question for a reset token."""
-def get_reset_question_by_token(token: str):
-    if not token:
-        return None
-
-    conn = get_conn()
-    cursor = conn.cursor()
-
-    cursor.execute("""
-        SELECT
-            Auth.user_id,
-            Auth.reset_expiry,
-            Auth.reset_question_id,
-            SecurityQuestions.question_text
-        FROM Auth
-        JOIN SecurityQuestions
-            ON SecurityQuestions.security_question_id = Auth.reset_question_id
-        WHERE Auth.reset_token = ?
-    """, (token,))
-    row = cursor.fetchone()
-    conn.close()
-
-    if not row:
-        return None
-
-    if not row["reset_expiry"] or datetime.now() > datetime.fromisoformat(row["reset_expiry"]):
-        return {"error": "Token expired"}
-
-    return dict(row)
-
-"""Clears the active password reset state for a user."""
-def clear_password_reset_token(user_id: int):
-    conn = get_conn()
-    cursor = conn.cursor()
-
-    cursor.execute("""
-        UPDATE Auth
-        SET reset_token = NULL,
-            reset_expiry = NULL,
-            reset_question_id = NULL
-        WHERE user_id = ?
-    """, (user_id,))
-
-    conn.commit()
-    conn.close()
-
-"""Finds a user by email address."""
-def get_user_by_email(email: str):
-    conn = get_conn()
-    cursor = conn.cursor()
-    cursor.execute("""
-        SELECT user_id, username, email
-        FROM Users
-        WHERE email = ?
-    """, (email,))
-    row = cursor.fetchone()
-    conn.close()
-    return dict(row) if row else None
