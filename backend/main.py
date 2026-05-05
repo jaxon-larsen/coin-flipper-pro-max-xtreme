@@ -182,12 +182,12 @@ def enforce_auth_rate_limit(
             )
 
 
-@app.get("/api/health")
+@app.get("/health")
 def healthcheck():
     return {"ok": True}
 
 
-@app.get("/api/player/stats")
+@app.get("/player/stats")
 def player_stats(session_token: Optional[str] = Cookie(None)):
     user_id = get_user_from_session(session_token) if session_token else None
     if not user_id:
@@ -200,7 +200,7 @@ def player_stats(session_token: Optional[str] = Cookie(None)):
     return attach_username_to_progression(progression)
 
 
-@app.post("/api/player/purchase")
+@app.post("/player/purchase")
 def purchase_item(data: PurchaseRequest, session_token: Optional[str] = Cookie(None)):
     user_id = get_user_from_session(session_token) if session_token else None
     if not user_id:
@@ -223,7 +223,7 @@ def purchase_item(data: PurchaseRequest, session_token: Optional[str] = Cookie(N
     }
 
 
-@app.post("/api/player/probability")
+@app.post("/player/probability")
 def update_probability(
     data: ProbabilityRequest, session_token: Optional[str] = Cookie(None)
 ):
@@ -245,12 +245,12 @@ def update_probability(
     }
 
 
-@app.get("/api/shop-config")
+@app.get("/shop-config")
 def shop_config():
     return {"items": SHOP_ITEMS}
 
 
-@app.get("/api/flip")
+@app.get("/flip")
 def flip_coin(
     flip_count: int = Query(1, ge=1),
     session_token: Optional[str] = Cookie(None),
@@ -317,7 +317,7 @@ def flip_coin(
     }
 
 
-@app.post("/api/login")
+@app.post("/login")
 def login(data: LoginRequest, request: Request):
     enforce_auth_rate_limit(request, username=data.username, action="login")
     user = login_user(data.username, data.password)
@@ -355,7 +355,7 @@ def login(data: LoginRequest, request: Request):
     return response
 
 
-@app.post("/api/signup")
+@app.post("/signup")
 def signup(data: SignupRequests, request: Request):
     enforce_auth_rate_limit(request, username=data.username, action="signup")
 
@@ -412,7 +412,7 @@ def signup(data: SignupRequests, request: Request):
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
-@app.post("/api/logout")
+@app.post("/logout")
 def logout(session_token: Optional[str] = Cookie(None)):
     if session_token:
         delete_session(session_token)

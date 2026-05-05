@@ -134,7 +134,7 @@ def signup_payload(username: str = "testuser", email: str = "test@example.com"):
 
 def login(client: TestClient, username: str = "testuser", password: str = "Password1!"):
     return client.post(
-        "/api/login",
+        "/login",
         json={
             "username": username,
             "password": password,
@@ -143,7 +143,7 @@ def login(client: TestClient, username: str = "testuser", password: str = "Passw
 
 
 def test_signup_creates_related_records(client: TestClient):
-    response = client.post("/api/signup", json=signup_payload())
+    response = client.post("/signup", json=signup_payload())
     assert response.status_code == 200
 
     with get_engine().connect() as conn:
@@ -161,20 +161,20 @@ def test_signup_creates_related_records(client: TestClient):
 
 
 def test_login_sets_cookie_and_logout_clears_it(client: TestClient):
-    client.post("/api/signup", json=signup_payload())
+    client.post("/signup", json=signup_payload())
 
     login_response = login(client)
     assert login_response.status_code == 200
     assert "session_token" in client.cookies
 
-    logout_response = client.post("/api/logout")
+    logout_response = client.post("/logout")
     assert logout_response.status_code == 200
     assert client.cookies.get("session_token") is None
 
 
 def test_duplicate_signup_returns_friendly_error(client: TestClient):
-    first = client.post("/api/signup", json=signup_payload())
-    second = client.post("/api/signup", json=signup_payload())
+    first = client.post("/signup", json=signup_payload())
+    second = client.post("/signup", json=signup_payload())
 
     assert first.status_code == 200
     assert second.status_code == 400
@@ -182,7 +182,7 @@ def test_duplicate_signup_returns_friendly_error(client: TestClient):
 
 
 def test_authenticated_progression_endpoints_work(client: TestClient):
-    signup_response = client.post("/api/signup", json=signup_payload())
+    signup_response = client.post("/signup", json=signup_payload())
     assert signup_response.status_code == 200
 
     login_response = login(client)
@@ -201,24 +201,24 @@ def test_authenticated_progression_endpoints_work(client: TestClient):
             )
         )
 
-    stats_response = client.get("/api/player/stats")
+    stats_response = client.get("/player/stats")
     assert stats_response.status_code == 200
     assert stats_response.json()["username"] == "testuser"
 
     purchase_response = client.post(
-        "/api/player/purchase",
+        "/player/purchase",
         json={"item": "probability_wiggle"},
     )
     assert purchase_response.status_code == 200
 
     probability_response = client.post(
-        "/api/player/probability",
+        "/player/probability",
         json={"selected_heads_chance": 52},
     )
     assert probability_response.status_code == 200
     assert probability_response.json()["progression"]["selected_heads_chance"] == 52
 
-    flip_response = client.get("/api/flip?flip_count=1")
+    flip_response = client.get("/flip?flip_count=1")
     assert flip_response.status_code == 200
     assert flip_response.json()["flip_count"] == 1
     assert flip_response.json()["progression"]["username"] == "testuser"
