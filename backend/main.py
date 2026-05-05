@@ -19,7 +19,7 @@ from .auth_service import (
     delete_session,
     get_user_from_session,
 )
-from .database import check_database_connection, create_schema, fetch_one, get_conn
+from .database import check_database_connection, create_schema, transaction
 from .game_service import (
     SHOP_ITEMS,
     apply_flip_results,
@@ -113,27 +113,6 @@ def require_progression_int(progression: dict, key: str) -> int:
     raise HTTPException(status_code=500, detail=f"Invalid progression field: {key}")
 
 
-def attach_username_to_progression(progression: dict) -> dict:
-    with get_conn() as conn:
-        user_row = fetch_one(
-            conn,
-            """
-            SELECT username
-            FROM Users
-            WHERE user_id = :user_id
-            """,
-            {
-                "user_id": progression["user_id"],
-            },
-        )
-
-    if not user_row:
-        raise HTTPException(status_code=404, detail="User not found")
-
-    progression["username"] = user_row["username"]
-    return progression
-
-
 def reset_auth_rate_limits() -> None:
     with _AUTH_RATE_LIMIT_LOCK:
         _AUTH_RATE_LIMITS.clear()
@@ -189,60 +168,65 @@ def healthcheck():
 
 @app.get("/api/player/stats")
 def player_stats(session_token: Optional[str] = Cookie(None)):
-    user_id = get_user_from_session(session_token) if session_token else None
-    if not user_id:
-        raise HTTPException(status_code=401, detail="Authentication required")
+    with transaction() as conn:
+        user_id = get_user_from_session(session_token, conn) if session_token else None
+        if not user_id:
+            raise HTTPException(status_code=401, detail="Authentication required")
 
-    progression = get_user_progression(user_id)
-    if not progression:
-        raise HTTPException(status_code=404, detail="User progression not found")
+        progression = get_user_progression(user_id, conn)
+        if not progression:
+            raise HTTPException(status_code=404, detail="User progression not found")
 
-    return attach_username_to_progression(progression)
+        return progression
 
 
 @app.post("/api/player/purchase")
 def purchase_item(data: PurchaseRequest, session_token: Optional[str] = Cookie(None)):
-    user_id = get_user_from_session(session_token) if session_token else None
-    if not user_id:
-        raise HTTPException(status_code=401, detail="Authentication required")
+    with transaction() as conn:
+        user_id = get_user_from_session(session_token, conn) if session_token else None
+        if not user_id:
+            raise HTTPException(status_code=401, detail="Authentication required")
 
-    try:
-        progression = apply_purchase(user_id, data.item)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except PermissionError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        try:
+            progression = apply_purchase(user_id, data.item, conn)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    if not progression:
-        raise HTTPException(status_code=404, detail="User progression not found")
+        if not progression:
+            raise HTTPException(status_code=404, detail="User progression not found")
 
-    return {
-        "message": "Purchase successful",
-        "item": data.item,
-        "progression": attach_username_to_progression(progression),
-    }
+        return {
+            "message": "Purchase successful",
+            "item": data.item,
+            "progression": progression,
+        }
 
 
 @app.post("/api/player/probability")
 def update_probability(
     data: ProbabilityRequest, session_token: Optional[str] = Cookie(None)
 ):
-    user_id = get_user_from_session(session_token) if session_token else None
-    if not user_id:
-        raise HTTPException(status_code=401, detail="Authentication required")
+    with transaction() as conn:
+        user_id = get_user_from_session(session_token, conn) if session_token else None
+        if not user_id:
+            raise HTTPException(status_code=401, detail="Authentication required")
 
-    try:
-        progression = set_selected_heads_chance(user_id, data.selected_heads_chance)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        try:
+            progression = set_selected_heads_chance(
+                user_id, data.selected_heads_chance, conn
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    if not progression:
-        raise HTTPException(status_code=404, detail="User progression not found")
+        if not progression:
+            raise HTTPException(status_code=404, detail="User progression not found")
 
-    return {
-        "message": "Probability updated",
-        "progression": attach_username_to_progression(progression),
-    }
+        return {
+            "message": "Probability updated",
+            "progression": progression,
+        }
 
 
 @app.get("/api/shop-config")
@@ -255,23 +239,29 @@ def flip_coin(
     flip_count: int = Query(1, ge=1),
     session_token: Optional[str] = Cookie(None),
 ):
-    user_id = get_user_from_session(session_token) if session_token else None
+    user_id = None
     effective_heads_chance = 50.0
     max_allowed_flips = 1
+    progression = None
 
-    if user_id:
-        progression = get_user_progression(user_id)
-        if not progression:
-            raise HTTPException(status_code=404, detail="User progression not found")
+    if session_token:
+        with transaction() as conn:
+            user_id = get_user_from_session(session_token, conn)
+            if user_id:
+                progression = get_user_progression(user_id, conn)
+                if not progression:
+                    raise HTTPException(status_code=404, detail="User progression not found")
 
-        effective_heads_chance = require_progression_float(
-            progression, "effective_heads_chance"
-        )
-        max_allowed_flips = require_progression_int(progression, "owned_coins")
+                effective_heads_chance = require_progression_float(
+                    progression, "effective_heads_chance"
+                )
+                max_allowed_flips = require_progression_int(progression, "owned_coins")
 
-        is_valid, error_message = anti_cheat.validate_flip_request(user_id, flip_count)
-        if not is_valid:
-            raise HTTPException(status_code=429, detail=error_message)
+                is_valid, error_message = anti_cheat.validate_flip_request(
+                    user_id, flip_count, conn
+                )
+                if not is_valid:
+                    raise HTTPException(status_code=429, detail=error_message)
 
     if flip_count > max_allowed_flips:
         raise HTTPException(
@@ -287,20 +277,19 @@ def flip_coin(
 
     heads_count = sum(1 for outcome in results if outcome == "Heads")
     tails_count = flip_count - heads_count
-    progression = None
     heads_currency_gain = 0.0
     tails_currency_gain = 0.0
     streak_indices: list[int] = []
 
     if user_id:
-        flip_results = apply_flip_results(user_id, flip_count, results)
-        if flip_results:
-            progression, heads_currency_gain, tails_currency_gain, streak_indices = (
-                flip_results
-            )
-            progression = attach_username_to_progression(progression)
+        with transaction() as conn:
+            flip_results = apply_flip_results(user_id, flip_count, results, conn)
+            if flip_results:
+                progression, heads_currency_gain, tails_currency_gain, streak_indices = (
+                    flip_results
+                )
 
-        anti_cheat.record_flips(user_id, flip_count)
+            anti_cheat.record_flips(user_id, flip_count, conn)
     return {
         "result": results[0],
         "results": results,

@@ -138,13 +138,13 @@ def cleanup_expired_sessions():
 
 
 """Returns the user id for a valid session token."""
-def get_user_from_session(session_token: str):
+def get_user_from_session(session_token: str, conn=None):
     if not session_token:
         return None
 
-    with transaction() as conn:
-        result = fetch_one(
-            conn,
+    def _load_user_id(active_conn):
+        return fetch_one(
+            active_conn,
             """
             SELECT user_id
             FROM Auth
@@ -156,6 +156,12 @@ def get_user_from_session(session_token: str):
                 "now": utcnow(),
             },
         )
+
+    if conn is not None:
+        result = _load_user_id(conn)
+    else:
+        with transaction() as local_conn:
+            result = _load_user_id(local_conn)
 
     return int(result["user_id"]) if result else None
 

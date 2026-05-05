@@ -25,8 +25,8 @@ class AntiCheatservice:
 
     """Builds the current flip rate limit for a user."""
 
-    def _get_rate_limit(self, user_id: int) -> dict[str, int]:
-        with transaction() as conn:
+    def _get_rate_limit(self, user_id: int, conn=None) -> dict[str, int]:
+        if conn is not None:
             row = fetch_one(
                 conn,
                 """
@@ -38,6 +38,19 @@ class AntiCheatservice:
                     "user_id": user_id,
                 },
             )
+        else:
+            with transaction() as conn:
+                row = fetch_one(
+                    conn,
+                    """
+                    SELECT owned_coins, animation_speed_purchases
+                    FROM User_stats
+                    WHERE user_id = :user_id
+                    """,
+                    {
+                        "user_id": user_id,
+                    },
+                )
 
         owned_coins = int(row["owned_coins"] or 1) if row else 1
         animation_speed_purchases = int(row["animation_speed_purchases"] or 0) if row else 0
@@ -61,14 +74,14 @@ class AntiCheatservice:
 
     """Checks whether a flip request stays inside the current limit."""
 
-    def validate_flips(self, user_id: int, num_flips: int) -> tuple[bool, str]:
+    def validate_flips(self, user_id: int, num_flips: int, conn=None) -> tuple[bool, str]:
         if num_flips <= 0:
             return False, "Number of flips must be positive"
 
-        rate_limit = self._get_rate_limit(user_id)
+        rate_limit = self._get_rate_limit(user_id, conn)
         window_start = utcnow() - timedelta(minutes=RATE_LIMIT_WINDOW_MINUTES)
 
-        with transaction() as conn:
+        if conn is not None:
             result = fetch_one(
                 conn,
                 """
@@ -82,6 +95,21 @@ class AntiCheatservice:
                     "window_start": window_start,
                 },
             )
+        else:
+            with transaction() as conn:
+                result = fetch_one(
+                    conn,
+                    """
+                    SELECT COALESCE(SUM(flips_requested), 0) AS total
+                    FROM Flip_history
+                    WHERE user_id = :user_id
+                      AND flip_time > :window_start
+                    """,
+                    {
+                        "user_id": user_id,
+                        "window_start": window_start,
+                    },
+                )
 
         total_flips = int(result["total"] or 0) if result else 0
         max_flips_per_minute = rate_limit["flips_per_minute"]
@@ -99,13 +127,13 @@ class AntiCheatservice:
 
     """Validates an incoming flip request."""
 
-    def validate_flip_request(self, user_id: int, num_flips: int) -> tuple[bool, str]:
-        return self.validate_flips(user_id, num_flips)
+    def validate_flip_request(self, user_id: int, num_flips: int, conn=None) -> tuple[bool, str]:
+        return self.validate_flips(user_id, num_flips, conn)
 
     """Records a successful flip request for later rate limiting."""
 
-    def record_flips(self, user_id: int, num_flips: int):
-        with transaction() as conn:
+    def record_flips(self, user_id: int, num_flips: int, conn=None):
+        if conn is not None:
             execute(
                 conn,
                 """
@@ -118,6 +146,20 @@ class AntiCheatservice:
                     "flip_time": utcnow(),
                 },
             )
+        else:
+            with transaction() as conn:
+                execute(
+                    conn,
+                    """
+                    INSERT INTO Flip_history (user_id, flips_requested, flip_time)
+                    VALUES (:user_id, :num_flips, :flip_time)
+                    """,
+                    {
+                        "user_id": user_id,
+                        "num_flips": num_flips,
+                        "flip_time": utcnow(),
+                    },
+                )
 
         return True, "OK"
 
